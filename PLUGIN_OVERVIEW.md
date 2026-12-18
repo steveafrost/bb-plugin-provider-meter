@@ -1,102 +1,78 @@
 ## What you get
 
-Provider Meter puts each tracked AI subscription's remaining allowance, credit
-balance, or API spend and live output speed in one compact sidebar meter. When
-several threads stream at once, the live speed is the average per-stream rate of
-the threads currently producing output, not their summed rate.
-Enable the plugin and the meter sits in the sidebar footer; disable the plugin
-to remove it. Each provider gets one row: a ring or segmented bar shows what is
-left and its percentage, while live tokens per second shows whether it is
-producing output now. There is no separate Live label or dot; 0 tok/s means
-idle. Hovering the meter swaps the live speed for the provider's Average over
-the last minute.
+Provider Meter shows each tracked AI subscription's remaining allowance, credit
+balance, or API spend and live output speed in one compact sidebar meter.
+Enable it and the meter sits in the sidebar footer; disable it to remove it.
+Each provider gets one row: a ring or segmented bar shows its percentage left;
+live tokens per second shows output now (0 means idle). Hovering swaps live
+speed for that provider's Average over the last minute.
 
-Provider Meter configures its own slots and settings, independent of
-Subscription Pace. There is no navigation panel or sidebar icon.
+Slots and settings live in this plugin, independent of Subscription Pace. There
+is no navigation panel or sidebar icon.
 
 ## Providers and setup
 
-Provider Meter tracks up to five slots across 10 provider kinds:
+Up to five slots, each set to one of 10 kinds:
 
-| Kind | What it reads | Needs a key? |
-| --- | --- | --- |
-| Vercel Token Pass | AI Gateway pass balance (`token_pass`) and daily report | Gateway key, auto-discovered |
-| OpenCode Go | Usage percentage from the usage endpoint | API key, auto-discovered |
-| ChatGPT / Codex | BB's signed-in Codex provider | No key in this plugin |
-| Antigravity (Gemini) | `agy` CLI `/usage` report | No key in this plugin |
-| OpenRouter | Credit pool (`total_credits`/`total_usage`) or key spending limit | OpenRouter key, auto-discovered |
-| DeepSeek | USD account balance (balance only) | DeepSeek key, auto-discovered |
-| Moonshot AI | USD available balance (balance only) | Moonshot AI key, auto-discovered |
-| Fireworks AI | USD credit balance from the reverse-engineered gRPC gateway (balance only) | Fireworks key, auto-discovered |
-| Anthropic Claude API | Daily USD cost report | **Admin API key** (`sk-ant-admin...`) |
-| OpenAI API | Daily USD costs report | **Admin API key** (`sk-admin-...`) |
+- **Vercel Token Pass**: AI Gateway pass balance (`token_pass`) and daily
+  report. Gateway key, auto-discovered.
+- **OpenCode Go**: usage percentage. API key, auto-discovered.
+- **ChatGPT / Codex**: BB's signed-in Codex provider. No key here.
+- **Antigravity (Gemini)**: the signed-in `agy` CLI `/usage` report. No key.
+- **OpenRouter**: credit pool (`total_credits`/`total_usage`) or a key
+  spending limit. OpenRouter key, auto-discovered.
+- **DeepSeek**: USD balance only. DeepSeek key, auto-discovered.
+- **Moonshot AI**: USD balance only. Moonshot AI key, auto-discovered.
+- **Fireworks AI**: USD credit balance only, from the reverse-engineered gRPC
+  gateway at `gateway.fireworks.ai:443` (**not a documented public API**).
+  Fireworks key, auto-discovered.
+- **Anthropic Claude API**: daily USD cost report. Needs an **Admin API key**
+  (`sk-ant-admin...`).
+- **OpenAI API**: daily USD costs report. Needs an **Admin API key**
+  (`sk-admin-...`).
 
-### Keys that need a specific kind of credential
+Anthropic (`/v1/organizations/cost_report`) and OpenAI
+(`/v1/organizations/costs`) need an Admin key; a regular key reports
+unavailable.
 
-- Anthropic Claude API reads `/v1/organizations/cost_report`, which requires
-  an Anthropic **Admin API key** (`sk-ant-admin...`). A regular Anthropic API
-  key cannot read organization costs and reports unavailable with that hint.
-- OpenAI API reads `/v1/organizations/costs`, which requires an OpenAI
-  **Admin API key** (`sk-admin-...`). A regular OpenAI API key cannot read
-  organization costs and reports unavailable with that hint.
-- Fireworks AI uses the reverse-engineered TLS gRPC endpoint
-  `gateway.fireworks.ai:443` (`gateway.Gateway/ListAccounts` then
-  `GetBalance`). It is **not a documented public API** and may change or stop
-  working without notice.
-- DeepSeek reports a balance only. It reads the USD entry; if only CNY is
-  reported, the row reports unavailable and names CNY rather than converting.
-- Moonshot AI reports a balance only; its balance docs state the balance is in
-  USD. Fireworks reports a balance only in USD. OpenRouter reports a credit
-  pool, not a renewal period, and uses its own `total_credits` as the
-  denominator.
-- Anthropic and OpenAI report daily USD spend and no limit. They show dollars
-  spent until you enter an allowance in the slot; then they show a percentage
-  of that allowance. Balance-only providers show dollars left until you enter
-  an optional top-up or budget; then they also show a percentage of it. A
-  negative reported balance stays truthful as debt in the snapshot and can
-  show over 100% used; the strip clamps only its drawn share.
+DeepSeek, Moonshot AI and Fireworks report balances only. DeepSeek is read in
+USD; a CNY-only balance reports unavailable rather than converting. Anthropic
+and OpenAI report daily USD spend with no limit. Cost and balance rows show
+dollars until you enter an allowance (or optional top-up/budget) in the slot,
+then a percentage too. A negative reported balance stays truthful as debt; the
+strip clamps only its drawn share. OpenRouter reports a credit pool, not a
+renewal period, and divides by its own `total_credits`.
 
-### Keys discovered automatically vs needing a paste
+### Automatic key discovery
 
-A stored secret in the plugin's settings always answers first. When no secret
-is stored, the plugin reads standard places on this machine:
+A stored secret in the plugin's settings always answers first. With no secret
+stored, the plugin reads:
 
-- Vercel AI Gateway: `~/.config/vercel/ai-gateway.env`
-  (`VERCEL_TOKEN_PASS_API_KEY`) and `~/.pi/agent/auth.json`
-  (`vercel-ai-gateway`).
+- Vercel: `~/.config/vercel/ai-gateway.env` (`VERCEL_TOKEN_PASS_API_KEY`) and
+  `~/.pi/agent/auth.json` (`vercel-ai-gateway`).
 - OpenCode: `~/.config/opencode/.env` (`OPENCODE_GO_API_KEY`) and
-  `~/.local/share/opencode/auth.json` (`opencode*` entries).
-- OpenRouter: `OPENROUTER_API_KEY` and Pi auth `openrouter`.
-- DeepSeek: `DEEPSEEK_API_KEY` and Pi auth `deepseek`.
-- Moonshot AI: `MOONSHOT_API_KEY` and Pi auth `moonshot`.
-- Fireworks AI: `FIREWORKS_API_KEY` and Pi auth `fireworks`.
-- Anthropic: `ANTHROPIC_ADMIN_KEY`, an `ANTHROPIC_API_KEY` only when it starts
-  with `sk-ant-admin`, and Pi auth `anthropic` only when it starts with
-  `sk-ant-admin`.
-- OpenAI: `OPENAI_ADMIN_KEY`, an `OPENAI_API_KEY` only when it starts with
-  `sk-admin`, and Pi auth `openai` only when it starts with `sk-admin`.
+  `~/.local/share/opencode/auth.json`.
+- OpenRouter, DeepSeek, Moonshot AI, Fireworks AI: the `OPENROUTER_API_KEY`,
+  `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY` and `FIREWORKS_API_KEY` environment
+  variables, then the matching Pi auth entry.
+- Anthropic: `ANTHROPIC_ADMIN_KEY`, or an admin-prefixed `ANTHROPIC_API_KEY` or
+  Pi auth entry.
+- OpenAI: `OPENAI_ADMIN_KEY`, or an admin-prefixed `OPENAI_API_KEY` or Pi auth
+  entry.
 
-Pi auth entries are read only when their `type` is `api_key`; oauth entries are
-ignored. Paste a key in the plugin's secret settings when it is not in one of
-those places. Anthropic and OpenAI Admin keys usually need to be pasted or
-placed in an admin environment variable because ordinary API keys cannot read
-their cost endpoints.
+Pi auth entries count only when `type` is `api_key`; oauth entries are ignored.
+Anthropic and OpenAI Admin keys usually need pasting or an admin env var.
 
-### Providers skipped and why
-
-Google Gemini, xAI, Groq, Mistral AI, and Together AI were evaluated and left
-out: none publishes a usage or credits endpoint that a normal account key can
-read. Adding a manual figure for them would not be a measurement.
+Google Gemini, xAI, Groq, Mistral AI and Together AI were left out: none
+publishes a usage or credits endpoint a normal account key can read.
 
 ## Live token rate
 
-Token speed estimates generated model output from streaming text and reasoning
-chunks at four characters per token. The live figure covers the last two
-seconds; the average covers up to the last minute. Each thread is measured on
-its own, and the overall figure is the arithmetic mean of the rates of threads
-currently producing output. Idle threads stay out of the mean. A provider group
-uses the same rule. Attribution reads the local
-Otari gateway's in-flight requests using its master key from the environment or
-Otari's own .env file. Otari is a separate local service; gauges still work
-without it. With no gateway connection, a running stream appears as Unattributed
-and a failed live read shows a dash instead of zero.
+Token speed estimates generated output from streaming text and reasoning chunks
+at four characters per token: the last two seconds for live, up to a minute for
+the average. Each thread is measured separately, and the overall figure is the
+mean rate of threads currently producing output; idle threads are excluded. A
+provider group uses the same rule. Attribution reads the local Otari gateway's
+in-flight requests with its master key. Otari is a separate local service;
+gauges still work without it. Without it a running stream appears as
+Unattributed, and a failed live read shows a dash instead of zero.
