@@ -3,11 +3,11 @@ import type { PluginContentScriptContext } from '@get-bb/plugin-sdk/app';
 /**
  * Hides bb's sidebar footer row.
  *
- * The pace strip is an app overlay, and bb's footer row is the strip of chrome
+ * Provider Meter is an app overlay, and bb's footer row is the strip of chrome
  * at the bottom of the sidebar that held the plugin's own footer item, the
  * built-in Settings / mobile / report-bug buttons, and every other plugin's
  * icons. Drawing the strip in addition to that row would stack two bottom bars
- * in a column that only has room for one, so the row goes and the strip takes
+ * in a column that only has room for one, so the row goes and the meter takes
  * the space.
  *
  * This was chosen knowing the cost: those built-in buttons and the other
@@ -26,7 +26,7 @@ import type { PluginContentScriptContext } from '@get-bb/plugin-sdk/app';
  *
  * Deliberately not `visibility: hidden` and not an inline style on the element:
  * display none removes it from the flex column so the sidebar body gives the
- * space to the strip, and it leaves no trace for bb to reconcile when the plugin
+ * space to the meter, and it leaves no trace for bb to reconcile when the plugin
  * is disabled. The attribute selector is the same one bb's own sidebar tests and
  * stylesheet key off, so a bb release that renames it fails this plugin's guarded
  * assertion below rather than silently drawing two bars.

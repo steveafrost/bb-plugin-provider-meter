@@ -147,6 +147,7 @@ describe('the pace strip', () => {
     // the whole reason this is an overlay now.
     const app = await loadPluginApp(() => import('./app.js'));
     expect(app.appOverlays[0]?.id).toBe('provider-meter');
+    expect(app.navPanels).toHaveLength(0);
     expect(app.experimentalSidebarFooterItems).toHaveLength(0);
   });
 
@@ -313,13 +314,15 @@ describe('the pace strip', () => {
 
     const reveal = view.getByRole('button', { name: 'Show 1 spent subscription' });
     expect(reveal.getAttribute('aria-pressed')).toBe('false');
-    // Hidden until hover/focus, like refresh, and a sibling of the panel button.
+    // Hidden until hover/focus, like refresh, and outside the rows block.
     const actions = reveal.closest<HTMLElement>('[data-pace-actions]')!;
+    const rows = view.getByText('OpenCode Go').closest<HTMLElement>('[data-pace-rows]')!;
     expect(actions.className).toContain('opacity-0');
     expect(actions.className).toContain('group-hover/strip:opacity-100');
     expect(actions.className).toContain('group-hover/strip:h-5');
     expect(reveal.querySelector('[data-icon="Eye"]')).not.toBeNull();
-    expect(reveal.closest('button')).not.toBe(view.getByRole('button', { name: /Vercel Token Pass/ }));
+    expect(rows.contains(reveal)).toBe(false);
+    expect(view.queryByRole('button', { name: /Vercel Token Pass/ })).toBeNull();
 
     fireEvent.click(reveal);
     expect(await view.findByText('ChatGPT / Codex')).toBeTruthy();
@@ -457,16 +460,17 @@ describe('the pace strip', () => {
     expect(getSnapshot).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps the refresh control hidden until hovered or focused, and outside the panel button', async () => {
-    // The resting widget is only rings, names and numbers. A permanent refresh
-    // button would add chrome to a glanceable strip; nesting it inside the panel
-    // button would navigate as well as refresh, which is not what it says.
+  it('keeps the refresh control hidden until hovered or focused, and outside the rows', async () => {
+    // The resting widget is only rows and numbers. A permanent refresh button
+    // would add chrome to a glanceable strip; keeping it outside the rows stops
+    // it from covering or becoming part of the meter content.
     const view = await stripWith(snapshot([slot({ index: 0 })]));
-    await view.findByText('Vercel Token Pass');
+    const name = await view.findByText('Vercel Token Pass');
+    const rows = name.closest<HTMLElement>('[data-pace-rows]')!;
     const refreshButton = view.getByRole('button', { name: 'Refresh subscriptions' });
-    const panelButton = view.getByRole('button', { name: /Vercel Token Pass/ });
     const actions = refreshButton.closest<HTMLElement>('[data-pace-actions]')!;
-    expect(panelButton.contains(refreshButton)).toBe(false);
+    expect(rows.contains(refreshButton)).toBe(false);
+    expect(view.queryByRole('button', { name: /Vercel Token Pass/ })).toBeNull();
     expect(actions.className).toContain('opacity-0');
     expect(actions.className).toContain('h-0');
     // A supported host glyph, not RefreshCw, which falls back to a lightning bolt.
@@ -479,8 +483,8 @@ describe('the pace strip', () => {
     expect(refreshButton.closest('.group\\/strip')).not.toBeNull();
     // The control expands into its own row inside the host above the card, so
     // bb's clip-path cannot cut it off and it never covers the rows.
-    expect(panelButton.className).toContain('px-2');
-    expect(panelButton.className).not.toContain('pr-6');
+    expect(rows.className).toContain('px-2');
+    expect(rows.className).not.toContain('pr-6');
     expect(refreshButton.className).toContain('rounded-full');
     expect(refreshButton.className).toContain('bg-background');
     expect(refreshButton.className).not.toMatch(/absolute|bottom-full|top-1/);

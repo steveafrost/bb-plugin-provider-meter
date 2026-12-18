@@ -1,23 +1,21 @@
 ## What you get
 
 Provider Meter puts each tracked AI subscription's remaining allowance and live
-output speed in one compact sidebar meter. Each provider gets one row: a ring or
-segmented bar shows what is left and its percentage, while live tokens per
-second shows whether it is producing output now. There is no separate Live label
-or dot; 0 tok/s means idle. Hovering the meter swaps the live speed for the
-provider's Average over the last minute.
+output speed in one compact sidebar meter. Enable the plugin and the meter sits
+in the sidebar footer; disable the plugin to remove it. Each provider gets one
+row: a ring or segmented bar shows what is left and its percentage, while live
+tokens per second shows whether it is producing output now. There is no separate
+Live label or dot; 0 tok/s means idle. Hovering the meter swaps the live speed
+for the provider's Average over the last minute.
 
-Click the meter to open the Provider Meter panel. The panel charts each
-subscription against its own allowance, forecasts renewal, and shows the
-details behind each row. Provider Meter configures its own slots and settings,
-independent of Subscription Pace.
+Provider Meter configures its own slots and settings, independent of
+Subscription Pace. There is no navigation panel or sidebar icon.
 
 ## Providers and setup
 
 Provider Meter tracks up to five slots across Vercel Token Pass, OpenCode Go,
-ChatGPT / Codex, and Antigravity (Gemini). It shares no tracked state with
-Subscription Pace, so configure the subscriptions you want in Provider Meter's
-settings.
+ChatGPT / Codex, and Antigravity (Gemini). Configure the subscriptions you want
+in Provider Meter's settings.
 
 - Vercel Token Pass needs a Vercel AI Gateway key entered in the plugin.
 - OpenCode Go reads a key from the plugin or the existing OpenCode sign-in on

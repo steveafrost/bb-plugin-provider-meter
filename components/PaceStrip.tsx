@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useBbNavigate, useRpc, useSettings } from '@get-bb/plugin-sdk/app';
+import { useRpc, useSettings } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from '../server.js';
 import type { SlotSnapshot, Snapshot } from '../collector.js';
 import { usePortalScopeProps } from '../lib/portal-scope.js';
@@ -627,15 +627,13 @@ const ACTION_ROW_RESTING = 'h-0 opacity-0 group-hover/strip:h-5 group-hover/stri
 /**
  * The strip itself.
  *
- * The card is a button because the footer item that used to open the panel is
- * gone with the row this replaced, and a widget that reports a number with no
- * way to ask about it is a dead end. Every row goes to the same panel.
+ * The card is not a link or button: Provider Meter is an at-a-glance widget
+ * with no panel to open. Enable the plugin to show it, disable the plugin to
+ * remove it, and configure slots from the plugin's settings page.
  *
- * Refresh and reveal are sibling buttons beside that button, not inside it: a
- * button nested in a button is invalid HTML, and a click on either must act
- * without also navigating to the panel. Both stay invisible until the card is
- * hovered or the control is focused, so the resting widget is still only rings,
- * names and numbers — no permanent chrome for occasional actions.
+ * Refresh and reveal stay invisible until the card is hovered or the control
+ * is focused, so the resting widget is still only rows and numbers — no
+ * permanent chrome for occasional actions.
  *
  * The controls expand into their own row above the card instead of floating
  * over its top-right corner. bb clips the footer cell at its top edge, so an
@@ -655,7 +653,6 @@ function Strip({
   onRefresh: () => void;
   style: StripStyle;
 }) {
-  const navigate = useBbNavigate();
   const live = useLiveRate();
   const [revealHidden, setRevealHidden] = useState(false);
   // Highest remaining share first, so the healthiest allowance is at the top;
@@ -739,12 +736,8 @@ function Strip({
           />
         </button>
       </div>
-      <button
-        type="button"
-        onClick={() => navigate.toPluginPanel('provider-meter')}
-        // No aria-label: the point of the label here would be "open the panel",
-        // and naming it that way would hide the one thing the widget says — the
-        // subscription names and what is left of each.
+      <div
+        data-pace-rows=""
         className="flex w-full flex-col gap-1 bg-transparent px-2 pt-1.5 pb-4 text-left"
       >
         {notice !== null ? (
@@ -786,7 +779,7 @@ function Strip({
             {`No reading: ${unreadable.join(', ')}`}
           </span>
         ) : null}
-      </button>
+      </div>
     </div>
   );
 }
