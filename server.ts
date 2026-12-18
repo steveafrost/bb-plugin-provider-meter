@@ -358,13 +358,11 @@ export function slotFieldSpecs(values: SlotValues) {
       // promise an estimate unconditionally: "enter that model's monthly limit to
       // see an estimated spend worked out from that percentage". That only holds
       // when the percentage shown is a share of the allowance typed here.
-      // OpenCode's headline is now its weekly window, measured against a
-      // different cap, so entering 100 produced no estimate and the row read "no
-      // dollar limit set" — the description described a behaviour the collector
-      // no longer has in the common case. It is still used when the monthly
-      // window is the one driving the row (`percentOfAllowance`), which is the
-      // fallback when no weekly reading is available, so neither "always" nor
-      // "never" is true.
+      // OpenCode's driving window can be rolling, weekly or monthly, and only
+      // the monthly window is measured against the figure entered here. The
+      // others share a different cap, so a figure is still used when monthly is
+      // the window closest to its limit (`percentOfAllowance`) and ignored
+      // otherwise.
       description: source === 'codex-usage' || source === 'antigravity-usage'
         // Never shown for these two — `applicability` hides the field — and the
         // text says why rather than inviting a figure. It used to end by asking
@@ -382,9 +380,9 @@ export function slotFieldSpecs(values: SlotValues) {
             + 'that provider-supplied denominator rather than a figure entered here.'
         : source === 'opencode-usage'
           ? 'No default: this provider reports a percentage of a per-model limit, and does not say '
-            + "which model. Enter that model's monthly limit to derive spend when the monthly window "
-            + 'drives this row. While the weekly window drives it, no dollar figure can be worked out: '
-            + 'that percentage is measured against a different cap.'
+            + "which model. Enter that model's monthly limit to derive spend only when the monthly "
+            + 'window is the one driving this row. When a rolling or weekly window drives it, no '
+            + 'dollar figure can be worked out: that percentage is measured against a different cap.'
           : source === 'vercel-gateway'
             ? `Defaults to $${allowanceMeta.allowanceUsd}. The percentage and the dollars on this row `
               + 'both divide by this figure, so correct it if your pass is a different size.'

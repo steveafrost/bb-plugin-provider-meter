@@ -1,4 +1,5 @@
 import type { Measure, SourceResult } from './types.js';
+import { bindingWindow } from './binding-window.js';
 
 export type { SourceResult } from './types.js';
 
@@ -13,12 +14,13 @@ export type { SourceResult } from './types.js';
  *       "weekly":  { "status": "ok", "percent": 7,  "resetsAt": "2026-11-16T00:00:00Z" },
  *       "monthly": { "status": "ok", "percent": 17, "resetsAt": "2026-12-06T14:22:07Z" } } }
  *
- * The weekly window drives the headline. The monthly figure was the headline
- * until now, because it was assumed to be the one that maps onto a dollar
- * allowance — but that allowance is a per-model limit this plugin cannot read,
- * so the monthly reading could only ever be printed as a percentage of a number
- * nobody has. The weekly window needs no allowance at all, and it is the window
- * that actually changes fast enough for the panel to be worth glancing at.
+ * The window with the highest percentage drives the meter: it has the least
+ * room left, so it is the limit the next requests are most likely to hit.
+ * Each window is measured against its own limit, so the percentages are
+ * directly comparable; the weekly window was previously hard-coded because the
+ * monthly figure can only be printed as a percentage of a per-model allowance
+ * this plugin cannot read. That remains true of whatever window drives: only a
+ * monthly window is a share of the user's configured monthly allowance.
  *
  * Whichever window drives, its `resetsAt` is used as given rather than
  * reconstructed: the month does not reset on the 1st, and the real date differs
@@ -128,49 +130,47 @@ async function attemptUsage(
     const usage = body.usage;
     if (!usage || typeof usage !== 'object') return { ok: false, reason: 'unavailable' };
 
-    // Weekly, not monthly. A missing weekly window falls back to the monthly
-    // reading rather than failing, but `rolling` is deliberately not in the
-    // chain: it is a five-hour sub-window and says nothing about a week or a
-    // month, so making it the headline would answer a question nobody asked.
-    const chosen = (['weekly', 'monthly'] as const)
-      .map(name => ({ name, window: asWindow(usage[name]) }))
-      .find(candidate => candidate.window !== null);
-    if (!chosen || !chosen.window) return { ok: false, reason: 'unavailable' };
-
     // The window names come from the provider, and each one reaches the slot
     // row's caption, so both the count and the length of a name are capped: the
     // response is not ours to size, and an endpoint that answers with thousands
     // of keys would otherwise write all of them into every snapshot.
-    const windows = Object.entries(usage)
+    const parsed = Object.entries(usage)
       .slice(0, MAX_WINDOWS)
-      .map(([name, value]) => {
+      .flatMap(([name, value]) => {
         const window = asWindow(value);
         return window
-          ? { key: name.slice(0, MAX_WINDOW_NAME), percent: window.percent, resetsAt: window.resetsAt }
-          : null;
-      })
-      .filter((window): window is { key: string; percent: number; resetsAt: string | null } => window !== null);
+          ? [{
+              key: name.slice(0, MAX_WINDOW_NAME),
+              percent: window.percent,
+              resetsAt: window.resetsAt,
+            }]
+          : [];
+      });
+    if (parsed.length === 0) return { ok: false, reason: 'unavailable' };
+
+    // Highest percentage wins: that window is nearest its own limit, so the
+    // next requests are most likely to hit it before a quieter window resets.
+    const chosen = bindingWindow(parsed, window => window.percent);
 
     const measure: Measure = {
-      usedPercent: chosen.window.percent,
-      periodWindow: chosen.name,
+      usedPercent: chosen.percent,
+      periodWindow: chosen.key,
       // The endpoint reports a share of the plan, never a dollar figure.
       spentUsd: null,
       daily: [],
-      resetsAt: chosen.window.resetsAt,
+      resetsAt: chosen.resetsAt,
       // The weekly window runs seven days. Without this the period is rebuilt as
       // a calendar month, so a quota that resets tomorrow is drawn against a
       // span that began four weeks ago.
-      periodDays: chosen.name === 'weekly' ? 7 : null,
-      // A weekly share is a share of the *weekly* limit, which is not the
-      // monthly figure the user entered as this slot's allowance. Multiplying
-      // the two would print dollars that are wrong by the ratio between the
-      // windows, so the row must not derive a figure from this percentage.
-      percentOfAllowance: chosen.name === 'monthly',
+      periodDays: chosen.key === 'weekly' ? 7 : null,
+      // Only a monthly share is a share of the monthly figure the user entered
+      // as this slot's allowance. Multiplying another window's percentage by
+      // that figure would print dollars wrong by the ratio between windows.
+      percentOfAllowance: chosen.key === 'monthly',
       // A live percentage cannot be stale: it is the provider's own current
       // reading, unlike a local database that stops being written to.
       lastActivity: null,
-      windows,
+      windows: parsed,
     };
     return { ok: true, measure };
   } catch {

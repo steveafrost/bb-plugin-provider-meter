@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { DayTotal } from '../ledger.js';
 import type { Measure, SourceResult } from './types.js';
+import { bindingWindow } from './binding-window.js';
 
 /**
  * Antigravity (Gemini), read from the CLI the account is already signed in to.
@@ -153,9 +154,10 @@ export function normalizeAntigravityReport(value: unknown): AntigravityUsage {
  *   Google names after Gemini is the one measured. A report that has no such
  *   group falls back to the first one with a live reset, because a renamed tier
  *   should not silently blank the row.
- * - **Which window.** The one whose reset is furthest out, exactly as the Codex
- *   slot reasons: that is the window that runs out at renewal, while a
- *   five-hour window resets several times a day and would read as a spike.
+ * - **Which window.** The one closest to its own limit, exactly as the Codex
+ *   slot reasons: the highest used percentage is the window the next requests
+ *   are most likely to hit. The window's own reset is carried with it, and the
+ *   other windows stay beside it in `windows`.
  */
 export function readAntigravityUsage(
   usage: AntigravityUsage | undefined,
@@ -203,14 +205,13 @@ export function readAntigravityUsage(
     };
   }
 
-  const longest = windows.reduce((best, window) =>
-    (Date.parse(window.resetsAt!) > Date.parse(best.resetsAt!) ? window : best));
+  const closest = bindingWindow(windows, window => window.usedPercent);
 
   const measure: Measure = {
-    usedPercent: Math.max(0, longest.usedPercent),
+    usedPercent: Math.max(0, closest.usedPercent),
     // Named rather than assumed: the row skips this window when drawing
-    // sub-limits, and the CLI calls it "Weekly limit" rather than "monthly".
-    periodWindow: longest.name,
+    // sub-limits, and the CLI calls it "Weekly limit" or "Five Hour limit".
+    periodWindow: closest.name,
     // Google publishes a share of a plan and no price, so there is no dollar
     // figure to carry. The row prints "no dollar limit set" instead.
     spentUsd: null,
@@ -218,13 +219,13 @@ export function readAntigravityUsage(
     // the chart draws a single marker rather than a curve it would have to
     // invent.
     daily: [] as DayTotal[],
-    resetsAt: longest.resetsAt,
+    resetsAt: closest.resetsAt,
     // The weekly window runs seven days. Without this the period is rebuilt as a
     // calendar month, so a quota that resets on Saturday is drawn against a span
     // that began four weeks ago.
-    periodDays: longest.window === 'weekly' ? 7 : null,
-    // The headline is a share of the weekly limit, which is not the monthly
-    // figure the user may have typed as this slot's allowance.
+    periodDays: closest.window === 'weekly' ? 7 : null,
+    // A window is a share of its own limit, which is not the monthly figure the
+    // user may have typed as this slot's allowance.
     percentOfAllowance: false,
     lastActivity: today,
     windows: windows.map(window => ({

@@ -143,8 +143,9 @@ describe('readAntigravityUsage', () => {
     return normalized;
   };
 
-  it('measures the Gemini weekly window against its own reset', () => {
-    const result = readAntigravityUsage(usage({ weeklyFraction: 0.9 }), TODAY);
+  it('measures the Gemini weekly window against its own reset when it is closest', () => {
+    // Weekly is 10% used and the five-hour window 5%, so weekly drives.
+    const result = readAntigravityUsage(usage({ weeklyFraction: 0.9, fiveHourFraction: 0.95 }), TODAY);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.measure.usedPercent).toBeCloseTo(10, 6);
@@ -155,14 +156,16 @@ describe('readAntigravityUsage', () => {
     expect(result.measure.periodDays).toBe(7);
   });
 
-  it('reports the five-hour window beside the weekly one instead of as the headline', () => {
-    // The five-hour window resets several times a day. Making it the headline
-    // would show a spike as if it were the week's spend.
+  it('reports the five-hour window when it is closer to its limit than the weekly one', () => {
+    // Weekly is 10% used and five-hour is 75% used. The next requests are most
+    // likely to hit the five-hour window, so it drives the meter.
     const result = readAntigravityUsage(usage({ weeklyFraction: 0.9, fiveHourFraction: 0.25 }), TODAY);
     if (!result.ok) throw new Error('expected a measurement');
-    expect(result.measure.usedPercent).toBeCloseTo(10, 6);
+    expect(result.measure.usedPercent).toBeCloseTo(75, 6);
+    expect(result.measure.resetsAt).toBe('2026-12-06T06:37:01Z');
+    expect(result.measure.periodWindow).toBe('Five Hour limit');
     expect(result.measure.windows.map(window => window.key)).toEqual(['Weekly limit', 'Five Hour limit']);
-    expect(result.measure.windows[1]!.percent).toBeCloseTo(75, 6);
+    expect(result.measure.windows[0]!.percent).toBeCloseTo(10, 6);
   });
 
   it('never turns the share into dollars', () => {

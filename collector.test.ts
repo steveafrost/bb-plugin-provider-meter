@@ -87,7 +87,7 @@ const usage = (over: Partial<Record<'rolling' | 'weekly' | 'monthly', number>> =
     // Four days out, not seven: a weekly window resetting exactly seven days
     // from NOW would begin today, which is a degenerate period that no real
     // reading produces and that puts every stored sample outside the window.
-    weekly: { status: 'ok', percent: over.weekly ?? 7, resetsAt: '2026-11-13T00:00:00Z' },
+    weekly: { status: 'ok', percent: over.weekly ?? 20, resetsAt: '2026-11-13T00:00:00Z' },
     monthly: { status: 'ok', percent: over.monthly ?? 17, resetsAt: '2026-12-06T14:22:07Z' },
   },
 });
@@ -431,14 +431,13 @@ describe('OpenCode Go', () => {
     // "-50%" beside an empty bar with no warning, and the collector would
     // project a hit day further out than the real one.
     //
-    // Both windows are made unusable here. Only one of them drives the
-    // headline, so a negative reading in the other would otherwise be refused
-    // silently by the fallback and this test would pass without proving that
-    // anything rejects it.
+    // Every window is made unusable here. Only one of them drives the meter,
+    // so a negative reading left in another would otherwise be ignored and this
+    // test would pass without proving that anything rejects it.
     const snapshot = await collector(router({
       usage: () => json({
         usage: {
-          rolling: { status: 'ok', percent: 9, resetsAt: '2026-11-09T18:00:11Z' },
+          rolling: { status: 'ok', percent: -50, resetsAt: '2026-11-09T18:00:11Z' },
           weekly: { status: 'ok', percent: -50, resetsAt: '2026-11-16T00:00:00Z' },
           monthly: { status: 'ok', percent: -50, resetsAt: '2026-12-06T14:22:07Z' },
         },
@@ -449,10 +448,10 @@ describe('OpenCode Go', () => {
     expect(opencode.status).not.toBe('ok');
   });
 
-  it('falls back to the monthly window when the weekly one is unusable', async () => {
+  it('uses the highest remaining valid window when the weekly one is unusable', async () => {
     // A window the endpoint stops publishing should not blank a plan that is
-    // otherwise readable. `rolling` is deliberately not in the chain: it is a
-    // five-hour sub-window and says nothing about a week or a month.
+    // otherwise readable. The monthly window is nearer its limit than rolling,
+    // so it drives.
     const snapshot = await collector(router({
       usage: () => json({
         usage: {
@@ -475,9 +474,9 @@ describe('OpenCode Go', () => {
     const snapshot = await collector(router({})).measure(readSlots(slotValues()), keys);
     const opencode = snapshot.slots[1]!;
     expect(opencode.status).toBe('ok');
-    // The weekly window drives: it needs no dollar allowance, which the
-    // monthly one did, and no such allowance can be read from the endpoint.
-    expect(opencode.usedPercent).toBe(7);
+    // The weekly window is the closest to its limit (20% used, above rolling 9
+    // and monthly 17), so it drives the meter.
+    expect(opencode.usedPercent).toBe(20);
     expect(opencode.periodWindow).toBe('weekly');
     expect(opencode.spentUsd).toBeNull();
     expect(opencode.resetsAt).toBe('2026-11-13T00:00:00Z');
@@ -485,6 +484,27 @@ describe('OpenCode Go', () => {
     // A week before the reset, not a calendar month. The month rule would have
     // claimed 2026-10-13 and drawn four weeks of history that do not exist.
     expect(opencode.periodStart).toBe('2026-11-06');
+  });
+
+  it('uses rolling when it is the window closest to its limit', async () => {
+    // All three windows are eligible: a five-hour window at 85% is more likely
+    // to stop the next request than a weekly at 40% or a monthly at 30%.
+    const snapshot = await collector(router({
+      usage: () => json({
+        usage: {
+          rolling: { status: 'ok', percent: 85, resetsAt: '2026-11-09T18:00:11Z' },
+          weekly: { status: 'ok', percent: 40, resetsAt: '2026-11-13T00:00:00Z' },
+          monthly: { status: 'ok', percent: 30, resetsAt: '2026-12-06T14:22:07Z' },
+        },
+      }),
+    })).measure(readSlots(slotValues({ slot2Allowance: 100 })), keys);
+    const opencode = snapshot.slots[1]!;
+    expect(opencode.status).toBe('ok');
+    expect(opencode.usedPercent).toBe(85);
+    expect(opencode.periodWindow).toBe('rolling');
+    expect(opencode.resetsAt).toBe('2026-11-09T18:00:11Z');
+    // A rolling share is not a share of the monthly allowance.
+    expect(opencode.percentOfAllowance).toBe(false);
   });
 
   it('does not derive dollars from a weekly share of a monthly allowance', async () => {
@@ -526,7 +546,7 @@ describe('OpenCode Go', () => {
   it('reports the rolling and weekly windows alongside the monthly one', async () => {
     const snapshot = await collector(router({})).measure(readSlots(slotValues()), keys);
     expect(snapshot.slots[1]!.windows.map(w => [w.key, w.percent])).toEqual([
-      ['rolling', 9], ['weekly', 7], ['monthly', 17],
+      ['rolling', 9], ['weekly', 20], ['monthly', 17],
     ]);
   });
 
@@ -569,7 +589,7 @@ describe('OpenCode Go', () => {
       { ...keys, opencodeFallbacks: ['sk-h_stale'] },
     );
     expect(snapshot.slots[1]!.status).toBe('ok');
-    expect(snapshot.slots[1]!.usedPercent).toBe(7);
+    expect(snapshot.slots[1]!.usedPercent).toBe(20);
     // Only the configured key was sent: the fallback is not even attempted
     // once the first key answers, so a dead credential is never transmitted.
     const sent = (spy as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls
@@ -601,7 +621,7 @@ describe('OpenCode Go', () => {
 
   it('is a single point when nothing has been sampled yet', async () => {
     const snapshot = await collector(router({})).measure(readSlots(slotValues()), keys);
-    expect(snapshot.slots[1]!.daily).toEqual([{ day: '2026-11-09', percent: 7 }]);
+    expect(snapshot.slots[1]!.daily).toEqual([{ day: '2026-11-09', percent: 20 }]);
     expect(snapshot.slots[1]!.ratePercentPerDay).toBeNull();
   });
 
@@ -613,7 +633,7 @@ describe('OpenCode Go', () => {
     // 11-03 is before this period began (the window starts 11-06), so it is a
     // finished period's sample and must not appear on this chart.
     store.observe('2026-11-03', 4, 0, '2026-11-03', 'weekly');
-    // Below the live 7%, because a cumulative counter only rises. A stored
+    // Below the live 20%, because a cumulative counter only rises. A stored
     // sample above the live reading is a counter that went backwards, which
     // yields a negative rate and no trend to assert.
     store.observe('2026-11-06', 3, 0, '2026-11-06', 'weekly');
@@ -624,7 +644,7 @@ describe('OpenCode Go', () => {
     // The series is zero-filled from the period start and carries each sampled
     // level forward, ending on the live reading.
     expect(opencode.daily.length).toBeGreaterThan(1);
-    expect(opencode.daily.at(-1)!.percent).toBeCloseTo(7, 5);
+    expect(opencode.daily.at(-1)!.percent).toBeCloseTo(20, 5);
     expect(opencode.daily[0]!.percent).toBeCloseTo(3, 5);
     expect(opencode.ratePercentPerDay).toBeGreaterThan(0);
   });
@@ -634,7 +654,7 @@ describe('OpenCode Go', () => {
     // cumulative and the last reading would make every day look like it ended
     // mid-surge. But the live read is later and just as real, and the chart
     // labels its own endpoint: leaving the stored 9% there printed "OpenCode Go
-    // 9%" on the chart beside a row reading 17% for the same subscription.
+    // 9%" on the chart beside a row reading 20% for the same subscription.
     const store = createSampleStore(new Database(':memory:'));
     // Two samples must survive, or the collector takes its single-point branch
     // and the drawn series never passes through here at all.
@@ -644,10 +664,10 @@ describe('OpenCode Go', () => {
     const snapshot = await createCollector({ now, fetch: router({}), samples: store })
       .measure(readSlots(slotValues()), keys);
     const opencode = snapshot.slots[1]!;
-    expect(opencode.usedPercent).toBe(7);
+    expect(opencode.usedPercent).toBe(20);
     // 11-06 was sampled at 9% and today's stored sample also says 9%, but the
-    // provider now reports 17% — so the drawn line must end at 17, not 9.
-    expect(opencode.daily.at(-1)!.percent).toBeCloseTo(7, 5);
+    // provider now reports 20% — so the drawn line must end at 20, not 9.
+    expect(opencode.daily.at(-1)!.percent).toBeCloseTo(20, 5);
   });
 
   it('does not draw a monthly sample beside a weekly one', async () => {
@@ -661,15 +681,16 @@ describe('OpenCode Go', () => {
     // Both on earlier days: today's point is pinned to the live reading, so a
     // sample stored for today would be overwritten and prove nothing.
     store.observe('2026-11-06', 19, 0, '2026-11-06', 'monthly');
-    store.observe('2026-11-07', 20, 0, '2026-11-06', 'weekly');
+    store.observe('2026-11-07', 18, 0, '2026-11-06', 'weekly');
 
     const snapshot = await createCollector({ now, fetch: router({}), samples: store })
       .measure(readSlots(slotValues()), keys);
     const opencode = snapshot.slots[1]!;
     expect(opencode.periodWindow).toBe('weekly');
-    // The monthly 19 is absent and the weekly 20 is present.
+    // The monthly 19 is absent and the weekly 18 is present. The live reading
+    // is 20, so 18 can only come from the weekly sample.
     expect(opencode.daily.map(point => point.percent)).not.toContain(19);
-    expect(opencode.daily.map(point => point.percent)).toContain(20);
+    expect(opencode.daily.map(point => point.percent)).toContain(18);
   });
 
   it('keeps the first reading of a day so the series cannot drift upward', async () => {
@@ -762,7 +783,7 @@ describe('combined view', () => {
     expect(vercel.usedPercent).toBeCloseTo(62.5, 5);
     expect(vercel.hitDay).not.toBeNull();
     const opencode = snapshot.slots.find(slot => slot.kind === 'opencode-go')!;
-    expect(opencode.usedPercent).toBe(7);
+    expect(opencode.usedPercent).toBe(20);
     expect(opencode.hitDay).toBeNull();
     // Nothing is at or over 100%, so a count of 1 proves the pace half ran.
     expect(snapshot.overall.attention).toBe(1);
@@ -784,10 +805,10 @@ describe('combined view', () => {
     expect(codex.spentUsd).toBeNull();
     expect(codex.remainingUsd).toBeNull();
   });
-  it('reports the longest window, not the one that resets several times a day', async () => {
+  it('reports the window closest to its limit, not the one that resets last', async () => {
     // Codex publishes a five-hour window and a weekly one. The five-hour window
-    // is the one that runs out first, and reporting it would show a spike as if
-    // it were the month's spend. The weekly reset is the period end.
+    // at 91% is the one the next requests will hit first, so it drives the
+    // meter even though the weekly window has the later reset.
     const snapshot = await collector(router({})).measure(
       readSlots(slotValues({ slot3Kind: 'codex' })),
       {
@@ -803,10 +824,11 @@ describe('combined view', () => {
       },
     );
     const codex = snapshot.slots.find(slot => slot.kind === 'codex')!;
-    expect(codex.usedPercent).toBeCloseTo(28, 5);
-    // The shorter window is still reported, so a reader can see the plan is
-    // close to its five-hour limit without that becoming the headline number.
-    expect(codex.windows.map(window => window.key)).toContain('Five hour limit');
+    expect(codex.usedPercent).toBeCloseTo(91, 5);
+    expect(codex.resetsAt).toBe('2026-11-09T17:00:00.000Z');
+    expect(codex.periodWindow).toBe('Five hour limit');
+    // Both windows stay in the snapshot, so the weekly reading is still there.
+    expect(codex.windows.map(window => window.key)).toContain('Weekly limit');
   });
   it('treats a provider that never answered as unavailable, not as zero', async () => {
     // No provider registered for the id: either it is not enabled or nobody is
@@ -892,16 +914,17 @@ describe('slots', () => {
       });
     const antigravity = snapshot.slots[2]!;
     expect(antigravity.status).toBe('ok');
-    // The weekly window, not the five-hour one that resets this evening.
-    expect(antigravity.usedPercent).toBeCloseTo(12, 5);
-    expect(antigravity.resetsAt).toBe('2026-11-16T00:00:00.000Z');
-    expect(antigravity.periodWindow).toBe('Weekly limit');
+    // The five-hour window at 80% is closer to its limit than the weekly one at
+    // 12%, so it drives the meter.
+    expect(antigravity.usedPercent).toBeCloseTo(80, 5);
+    expect(antigravity.resetsAt).toBe('2026-11-09T17:00:00.000Z');
+    expect(antigravity.periodWindow).toBe('Five Hour limit');
     // A share of a plan Google never prices: no dollars, and the row must not
     // derive any from the slot's nominal allowance.
     expect(antigravity.spentUsd).toBeNull();
     expect(antigravity.percentOfAllowance).toBe(false);
     // No history endpoint exists, so the series is a marker rather than a curve.
-    expect(antigravity.daily).toEqual([{ day: '2026-11-09', percent: 12 }]);
+    expect(antigravity.daily).toEqual([{ day: '2026-11-09', percent: 80 }]);
     expect(antigravity.ratePercentPerDay).toBeNull();
   });
 

@@ -51,11 +51,9 @@ export type Measure = {
   /**
    * The `key` of the window whose percentage became `usedPercent`.
    *
-   * The row draws the other windows as sub-limits beside the headline, and it
-   * must not draw the headline's own window a second time. Matching on a
-   * hardcoded `'monthly'` did exactly that for Codex, whose headline window is
-   * called `Weekly limit`: the same reading appeared twice, once as the row's
-   * main number and again as a bar drawn against a cap it did not have.
+   * A source with several quota windows makes the window with the highest used
+   * percentage the headline: it has the least room left and is the limit the
+   * next requests are most likely to hit.
    */
   periodWindow?: string | null;
   /**

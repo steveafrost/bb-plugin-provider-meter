@@ -4,7 +4,9 @@ Provider Meter shows each tracked AI subscription's remaining allowance, credit
 balance, or API spend and live output speed in one compact sidebar meter.
 Enable it and the meter sits in the sidebar footer; disable it to remove it.
 Each provider gets one row: a ring or segmented bar shows its percentage left;
-live tokens per second shows output now (0 means idle). Hovering swaps live
+live tokens per second shows output now (0 means idle). When a provider
+publishes several quota windows, the row uses the window with the highest used
+percentage, the limit you are most likely to hit next. Hovering swaps live
 speed for that provider's Average over the last minute.
 
 Slots and settings live in this plugin, independent of Subscription Pace. There

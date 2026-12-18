@@ -101,6 +101,27 @@ describe('readCodexUsage setup hints', () => {
     expect(result.reason).not.toBe('unauthenticated');
   });
 
+  it('uses the window closest to its limit when several are published', () => {
+    const result = readCodexUsage(
+      {
+        status: 'ok',
+        planLabel: 'Plus',
+        windows: [
+          { label: 'Current session', usedPercent: 100, resetsAt: '2026-11-09T19:07:24Z' },
+          { label: 'Weekly limit', usedPercent: 18, resetsAt: '2026-11-16T22:41:59Z' },
+        ],
+      },
+      TODAY,
+      state({ status: 'ready' }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.measure.usedPercent).toBe(100);
+    expect(result.measure.periodWindow).toBe('Current session');
+    expect(result.measure.resetsAt).toBe('2026-11-09T19:07:24Z');
+    expect(result.measure.windows.map(window => window.key)).toEqual(['Current session', 'Weekly limit']);
+  });
+
   it('measures normally and carries no hint when the provider answers', () => {
     const result = readCodexUsage(
       {

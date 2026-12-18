@@ -1,5 +1,6 @@
 import type { DayTotal } from '../ledger.js';
 import type { SourceResult } from './types.js';
+import { bindingWindow } from './binding-window.js';
 
 /**
  * Codex usage, read from the provider BB already talks to.
@@ -69,11 +70,11 @@ export const CODEX_PROVIDER = 'codex';
 /**
  * Turns the provider's answer into a measurement.
  *
- * A plan publishes several windows at once — a five-hour one, a weekly one —
- * and they answer different questions. The slot reports the period the user
- * configured, matched by the window whose reset is furthest out: that is the
- * allowance that actually runs out at renewal, while a five-hour window resets
- * several times a day and would show a spike as if it were the month's spend.
+ * A plan publishes several independent windows at once — a five-hour one and a
+ * weekly one. The meter reports whichever percentage is highest: that is the
+ * window with the least room left, and the one the next requests will most
+ * likely hit. Its reset is the displayed reset and its label names the window
+ * that drove the reading. The other windows stay alongside in `windows`.
  */
 export function readCodexUsage(
   usage: ProviderUsage | undefined,
@@ -108,18 +109,18 @@ export function readCodexUsage(
   const windows = usage.windows.filter(window => Number.isFinite(window.usedPercent));
   if (windows.length === 0) return { ok: false, reason: 'unavailable' };
 
-  // The longest window is the one that renews with the plan. Its reset is the
-  // period end, and its percentage is the share of the allowance consumed.
-  const longest = windows.reduce((best, window) =>
-    resetInstant(window.resetsAt) > resetInstant(best.resetsAt) ? window : best);
+  // Pick the window closest to its limit, not the one that resets last. A
+  // maxed five-hour window beside a healthy weekly one is the outage the meter
+  // must show.
+  const closest = bindingWindow(windows, window => window.usedPercent);
 
   return {
     ok: true,
     measure: {
-      usedPercent: Math.max(0, longest.usedPercent),
+      usedPercent: Math.max(0, closest.usedPercent),
       // Named, not assumed: the row skips this window when drawing sub-limits,
-      // and Codex calls it "Weekly limit" rather than "monthly".
-      periodWindow: longest.label,
+      // and Codex calls it "Weekly limit" or "Current session".
+      periodWindow: closest.label,
       // A ChatGPT plan is not billed per token, so there is no dollar figure to
       // report even when the provider sends a `cost` block for another window.
       spentUsd: null,
@@ -127,7 +128,7 @@ export function readCodexUsage(
       // each window and nothing else, so the series is a single point and the
       // chart draws a marker rather than inventing a curve.
       daily: [] as DayTotal[],
-      resetsAt: longest.resetsAt,
+      resetsAt: closest.resetsAt,
       lastActivity: today,
       windows: windows.map(window => ({
         key: window.label,
@@ -183,15 +184,3 @@ function setupHint(provider: ProviderState | null | undefined): string {
   }
 }
 
-/**
- * A sortable instant for a reset that may be missing.
- *
- * A window with no published reset sorts below every dated one, so a plan that
- * sends only a five-hour window and a plan that sends only a monthly one are
- * both handled by the same comparison.
- */
-function resetInstant(resetsAt: string | null): number {
-  if (resetsAt === null) return -Infinity;
-  const at = Date.parse(resetsAt);
-  return Number.isNaN(at) ? -Infinity : at;
-}

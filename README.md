@@ -9,6 +9,9 @@ stream at once, the live speed is the average per-stream rate of the threads
 currently producing output, not their summed rate. Hover the meter to swap live
 speed for the provider's Average over the last minute.
 
+When a provider publishes several quota windows, the row uses the window with
+the highest used percentage — the limit you are most likely to hit next.
+
 Provider Meter is independent of Subscription Pace and owns its own subscription
 slots, settings, and sidebar footer placement. Configure slots from the plugin's
 settings page. There is no navigation panel or left sidebar item.
