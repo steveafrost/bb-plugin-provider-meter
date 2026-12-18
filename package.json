@@ -1,0 +1,74 @@
+{
+  "name": "bb-plugin-provider-meter",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "bb": ">=0.46",
+    "bbPluginSdk": ">=0.6.49"
+  },
+  "bb": {
+    "name": "Provider Meter",
+    "description": "Track each AI subscription's remaining allowance and live tokens per second in one sidebar meter.",
+    "branding": {
+      "icon": "./assets/meter.svg",
+      "experimental_icons": {
+        "meter": "./assets/meter.svg"
+      }
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx",
+    "skills": [
+      "skills"
+    ]
+  },
+  "dependencies": {
+    "@radix-ui/react-slot": "^1.3.0",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.132",
+    "@testing-library/react": "^16.3.3",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "better-sqlite3": "^12.0.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cron-parser": "^5.10.4",
+    "hono": "^4.11.9",
+    "jsdom": "^30.1.3",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwind-merge": "^3.7.0",
+    "typescript": "^5.7.0",
+    "vitest": "^5.0.5"
+  },
+  "description": "Track each AI subscription's remaining allowance and live tokens per second in one sidebar meter.",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "bb plugin build"
+  },
+  "keywords": [
+    "bb-plugin",
+    "tokens-per-second",
+    "provider-usage",
+    "subscription-usage",
+    "live-rate",
+    "allowance",
+    "sidebar"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/steveafrost/bb-plugin-provider-meter.git"
+  },
+  "homepage": "https://github.com/steveafrost/bb-plugin-provider-meter#readme",
+  "bbMarketplace": {
+    "category": "token-usage-and-limits",
+    "screenshots": [
+      "./screenshots/provider-meter.png"
+    ]
+  }
+}
