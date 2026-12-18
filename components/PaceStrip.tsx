@@ -660,15 +660,18 @@ function Strip({
   const readable = (snapshot?.slots ?? [])
     .filter(slot => slot.status === 'ok')
     .sort((a, b) => remainingPercent(b) - remainingPercent(a) || a.index - b.index);
-  // Spent allowances are hidden at rest; revealing puts them back in the same
-  // remaining-share order, which leaves them at the bottom.
-  const hidden = readable.filter(slot => remainingPercent(slot) <= 0);
+  // Allowances without capacity are hidden at rest: spent ones and ones whose
+  // source gave no reading. Revealing puts the spent rows back in the same
+  // remaining-share order, which leaves them at the bottom, and names the
+  // unreadable ones. Nothing is dropped from the count, so a tracked slot with
+  // no number is one hover away rather than missing from the widget.
+  const spent = readable.filter(slot => remainingPercent(slot) <= 0);
   const shown = revealHidden ? readable : readable.filter(slot => remainingPercent(slot) > 0);
-  // Named, not drawn: a tracked subscription with no reading must not vanish, or
-  // the strip would disagree with the panel about what is being tracked.
-  const unreadable = (snapshot?.slots ?? [])
+  const unreadLabel = (snapshot?.slots ?? [])
     .filter(slot => slot.status !== 'ok' && slot.status !== 'disabled')
     .map(slot => slot.label);
+  const hiddenCount = spent.length + unreadLabel.length;
+  const allSpent = readable.length > 0 && spent.length === readable.length;
   const readableKinds = new Set(readable.map(slot => slot.kind));
   const liveProviders: LiveRateProvider[] = live.failed || live.snapshot === null
     ? []
@@ -695,7 +698,7 @@ function Strip({
       // the panel; repeating it here would be the second dashboard this avoids,
       // and a strip that renders nothing at all reads as a broken plugin.
       ? 'Reading subscriptions…'
-      : readable.length === 0 && unreadable.length === 0
+      : readable.length === 0 && unreadLabel.length === 0
         ? 'No subscription tracked'
         : null;
 
@@ -705,14 +708,14 @@ function Strip({
         data-pace-actions=""
         className={`${ACTION_ROW} ${refreshing ? 'h-5 opacity-100' : ACTION_ROW_RESTING}`}
       >
-        {hidden.length > 0 ? (
+        {hiddenCount > 0 ? (
           <button
             type="button"
             onClick={() => setRevealHidden(value => !value)}
             aria-label={revealHidden
-              ? 'Hide spent subscriptions'
-              : `Show ${hidden.length} spent ${hidden.length === 1 ? 'subscription' : 'subscriptions'}`}
-            title={revealHidden ? 'Hide spent subscriptions' : 'Show spent subscriptions'}
+              ? 'Hide hidden subscriptions'
+              : `Show ${hiddenCount} hidden ${hiddenCount === 1 ? 'subscription' : 'subscriptions'}`}
+            title={revealHidden ? 'Hide hidden subscriptions' : 'Show hidden subscriptions'}
             aria-pressed={revealHidden}
             className={ACTION_BUTTON}
           >
@@ -746,7 +749,7 @@ function Strip({
           </span>
         ) : shown.length > 0 ? (
           shown.map(slot => <Row key={slot.index} slot={slot} style={style} live={live} />)
-        ) : hidden.length > 0 ? (
+        ) : allSpent && !revealHidden ? (
           <span className="text-[11px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
             All allowances spent
           </span>
@@ -774,9 +777,9 @@ function Strip({
             }}
           />
         ) : null}
-        {notice === null && unreadable.length > 0 ? (
+        {notice === null && revealHidden && unreadLabel.length > 0 ? (
           <span className="text-[10px] leading-tight" style={{ color: 'var(--muted-foreground)' }}>
-            {`No reading: ${unreadable.join(', ')}`}
+            {`No reading: ${unreadLabel.join(', ')}`}
           </span>
         ) : null}
       </div>

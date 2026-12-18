@@ -241,7 +241,7 @@ describe('the pace strip', () => {
     // the spent ring still reads as critical rather than merely empty.
     const view = await stripWith(snapshot([slot({ index: 0, usedPercent: 100, remainingUsd: 0 })]));
     await view.findByText('All allowances spent');
-    fireEvent.click(view.getByRole('button', { name: 'Show 1 spent subscription' }));
+    fireEvent.click(view.getByRole('button', { name: 'Show 1 hidden subscription' }));
     await view.findByText('Vercel Token Pass');
     expect(view.getByText('0% left')).toBeTruthy();
     const circles = circlesIn(sidebar);
@@ -266,7 +266,7 @@ describe('the pace strip', () => {
       slot({ index: 2, label: 'Vercel Token Pass', usedPercent: 40 }),
     ]));
     await view.findByText('OpenCode Go');
-    fireEvent.click(view.getByRole('button', { name: 'Show 1 spent subscription' }));
+    fireEvent.click(view.getByRole('button', { name: 'Show 1 hidden subscription' }));
     await view.findByText('ChatGPT / Codex');
     const arcs = circlesIn(sidebar)
       .filter(circle => circle.getAttribute('stroke') !== 'currentColor');
@@ -312,7 +312,7 @@ describe('the pace strip', () => {
     await view.findByText('OpenCode Go');
     expect(view.queryByText('ChatGPT / Codex')).toBeNull();
 
-    const reveal = view.getByRole('button', { name: 'Show 1 spent subscription' });
+    const reveal = view.getByRole('button', { name: 'Show 1 hidden subscription' });
     expect(reveal.getAttribute('aria-pressed')).toBe('false');
     // Hidden until hover/focus, like refresh, and outside the rows block.
     const actions = reveal.closest<HTMLElement>('[data-pace-actions]')!;
@@ -327,7 +327,7 @@ describe('the pace strip', () => {
     fireEvent.click(reveal);
     expect(await view.findByText('ChatGPT / Codex')).toBeTruthy();
     expect(view.getByText('0% left')).toBeTruthy();
-    const hide = view.getByRole('button', { name: 'Hide spent subscriptions' });
+    const hide = view.getByRole('button', { name: 'Hide hidden subscriptions' });
     expect(hide.getAttribute('aria-pressed')).toBe('true');
     expect(hide.querySelector('[data-icon="EyeOff"]')).not.toBeNull();
 
@@ -341,7 +341,7 @@ describe('the pace strip', () => {
     ]));
     expect(await view.findByText('All allowances spent')).toBeTruthy();
     expect(view.queryByText('Vercel Token Pass')).toBeNull();
-    fireEvent.click(view.getByRole('button', { name: 'Show 1 spent subscription' }));
+    fireEvent.click(view.getByRole('button', { name: 'Show 1 hidden subscription' }));
     expect(await view.findByText('Vercel Token Pass')).toBeTruthy();
     expect(view.queryByText('All allowances spent')).toBeNull();
   });
@@ -349,13 +349,23 @@ describe('the pace strip', () => {
   it('offers no reveal control when nothing is hidden', async () => {
     const view = await stripWith(snapshot([slot({ index: 0, usedPercent: 20 })]));
     await view.findByText('Vercel Token Pass');
-    expect(view.queryByRole('button', { name: /spent subscription/ })).toBeNull();
+    expect(view.queryByRole('button', { name: /hidden subscription/ })).toBeNull();
+  });
+
+  it('does not call a single unreadable slot spent', async () => {
+    const view = await stripWith(snapshot([
+      slot({ index: 0, status: 'unauthenticated', usedPercent: null, daily: [] }),
+    ]));
+    expect(view.queryByText('All allowances spent')).toBeNull();
+    fireEvent.click(await view.findByRole('button', { name: 'Show 1 hidden subscription' }));
+    expect(await view.findByText('No reading: Vercel Token Pass')).toBeTruthy();
   });
 
   it('names a subscription it cannot read instead of drawing an empty ring', async () => {
     // An empty ring means "spent". Drawing one for a source that failed is the
     // one lie this widget could tell, and it is also invisible: the reader would
-    // see a spent subscription rather than a broken one.
+    // see a spent subscription rather than a broken one. It is hidden at rest
+    // like a spent allowance and named once the reveal control is used.
     const view = await stripWith(snapshot([
       slot({ index: 0 }),
       slot({
@@ -364,8 +374,11 @@ describe('the pace strip', () => {
       }),
     ]));
     await view.findByText('Vercel Token Pass');
-    expect(view.getByText(/No reading: Antigravity \(Gemini\)/)).toBeTruthy();
+    expect(view.queryByText(/No reading/)).toBeNull();
     // One ring, for the one reader that answered.
+    expect(sidebar.querySelectorAll('svg')).toHaveLength(1);
+    fireEvent.click(view.getByRole('button', { name: 'Show 1 hidden subscription' }));
+    expect(await view.findByText(/No reading: Antigravity \(Gemini\)/)).toBeTruthy();
     expect(sidebar.querySelectorAll('svg')).toHaveLength(1);
   });
 
