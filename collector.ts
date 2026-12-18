@@ -12,7 +12,13 @@ import {
   readCodexUsage, CODEX_PROVIDER, type ProviderState, type ProviderUsage,
 } from './sources/codex-usage.js';
 import { readAntigravityUsage, type AntigravityUsage } from './sources/antigravity-usage.js';
-import type { Measure } from './sources/types.js';
+import { readOpenrouterCredits } from './sources/openrouter-credits.js';
+import { readDeepseekBalance } from './sources/deepseek-balance.js';
+import { readMoonshotBalance } from './sources/moonshot-balance.js';
+import { readFireworksBalance } from './sources/fireworks-balance.js';
+import { readAnthropicCost } from './sources/anthropic-cost.js';
+import { readOpenAiCost } from './sources/openai-cost.js';
+import type { Measure, SourceResult } from './sources/types.js';
 import {
   createSampleStore,
   daysBefore,
@@ -378,6 +384,24 @@ export type CollectorKeys = {
    * These are candidates and never a replacement for the configured key.
    */
   gatewayFallbacks?: string[];
+  /** Configured and discovered OpenRouter keys; configured first. */
+  openrouter?: string;
+  openrouterFallbacks?: string[];
+  /** Configured and discovered DeepSeek keys; configured first. */
+  deepseek?: string;
+  deepseekFallbacks?: string[];
+  /** Configured and discovered Moonshot AI keys; configured first. */
+  moonshot?: string;
+  moonshotFallbacks?: string[];
+  /** Configured and discovered Fireworks AI keys; configured first. */
+  fireworks?: string;
+  fireworksFallbacks?: string[];
+  /** Configured and discovered Anthropic Admin keys; configured first. */
+  anthropic?: string;
+  anthropicFallbacks?: string[];
+  /** Configured and discovered OpenAI Admin keys; configured first. */
+  openai?: string;
+  openaiFallbacks?: string[];
   codex: ProviderUsage | null;
   /** What BB knows about the Codex provider itself, for explaining a failure. */
   codexState?: ProviderState | null;
@@ -419,6 +443,18 @@ export function createCollector(options: {
       // or disappearing on disk must invalidate a cached verdict.
       gatewayFallbacks: keys.gatewayFallbacks ?? [],
       opencodeFallbacks: keys.opencodeFallbacks ?? [],
+      openrouter: keys.openrouter ?? '',
+      openrouterFallbacks: keys.openrouterFallbacks ?? [],
+      deepseek: keys.deepseek ?? '',
+      deepseekFallbacks: keys.deepseekFallbacks ?? [],
+      moonshot: keys.moonshot ?? '',
+      moonshotFallbacks: keys.moonshotFallbacks ?? [],
+      fireworks: keys.fireworks ?? '',
+      fireworksFallbacks: keys.fireworksFallbacks ?? [],
+      anthropic: keys.anthropic ?? '',
+      anthropicFallbacks: keys.anthropicFallbacks ?? [],
+      openai: keys.openai ?? '',
+      openaiFallbacks: keys.openaiFallbacks ?? [],
       codex: keys.codex?.status ?? null,
       // Status only, for the same reason as Codex: the report changes with every
       // run, and folding it in would defeat the cache and re-spawn the CLI.
@@ -475,40 +511,131 @@ export function createCollector(options: {
     // of a clock could disagree across a UTC midnight and date a figure to one
     // day while plotting it against another.
     const today = new Date(now()).toISOString().slice(0, 10);
-    const result = slot.source === 'vercel-gateway'
-      ? await readVercelSpend(
-        {
-          key: keys.gateway,
-          fallbackKeys: keys.gatewayFallbacks ?? [],
-          start: provisional.start,
-          end: provisional.end,
-          // Passed in rather than read from the source's own $80 constant: the
-          // row prints dollars against this figure, so the percentage beside it
-          // must divide by the same one.
-          allowanceUsd: slot.allowanceUsd,
-        },
-        options.fetch ?? fetch,
-        controller.signal,
-      )
-      : slot.source === 'opencode-usage'
-        ? await readOpencodeUsage(
-          { key: keys.opencode, fallbackKeys: keys.opencodeFallbacks ?? [] },
-          options.fetch ?? fetch,
-          controller.signal,
-        )
-        : slot.source === 'antigravity-usage'
-          ? readAntigravityUsage(keys.antigravity ?? undefined, today)
-          : readCodexUsage(keys.codex ?? undefined, today, keys.codexState ?? null);
+    const request = options.fetch ?? fetch;
+    const startInstant = `${provisional.start}T00:00:00.000Z`;
+    const endInstant = new Date(now()).toISOString();
+    const runSource = async (): Promise<SourceResult> => {
+      switch (slot.source) {
+        case 'vercel-gateway':
+          return readVercelSpend(
+            {
+              key: keys.gateway,
+              fallbackKeys: keys.gatewayFallbacks ?? [],
+              start: provisional.start,
+              end: provisional.end,
+              // Passed in rather than read from the source's own $80 constant: the
+              // row prints dollars against this figure, so the percentage beside it
+              // must divide by the same one.
+              allowanceUsd: slot.allowanceUsd,
+            },
+            request,
+            controller.signal,
+          );
+        case 'opencode-usage':
+          return readOpencodeUsage(
+            { key: keys.opencode, fallbackKeys: keys.opencodeFallbacks ?? [] },
+            request,
+            controller.signal,
+          );
+        case 'antigravity-usage':
+          return readAntigravityUsage(keys.antigravity ?? undefined, today);
+        case 'openrouter-credits':
+          return readOpenrouterCredits(
+            { key: keys.openrouter ?? '', fallbackKeys: keys.openrouterFallbacks ?? [] },
+            request,
+            controller.signal,
+          );
+        case 'deepseek-balance':
+          return readDeepseekBalance(
+            { key: keys.deepseek ?? '', fallbackKeys: keys.deepseekFallbacks ?? [] },
+            request,
+            controller.signal,
+          );
+        case 'moonshot-balance':
+          return readMoonshotBalance(
+            { key: keys.moonshot ?? '', fallbackKeys: keys.moonshotFallbacks ?? [] },
+            request,
+            controller.signal,
+          );
+        case 'fireworks-balance':
+          return readFireworksBalance(
+            { key: keys.fireworks ?? '', fallbackKeys: keys.fireworksFallbacks ?? [] },
+            undefined,
+            controller.signal,
+          );
+        case 'anthropic-cost':
+          return readAnthropicCost(
+            {
+              key: keys.anthropic ?? '',
+              fallbackKeys: keys.anthropicFallbacks ?? [],
+              start: startInstant,
+              end: endInstant,
+            },
+            request,
+            controller.signal,
+          );
+        case 'openai-cost':
+          return readOpenAiCost(
+            {
+              key: keys.openai ?? '',
+              fallbackKeys: keys.openaiFallbacks ?? [],
+              start: startInstant,
+              end: endInstant,
+            },
+            request,
+            controller.signal,
+          );
+        case 'codex-usage':
+          return readCodexUsage(keys.codex ?? undefined, today, keys.codexState ?? null);
+      }
+    };
+    const result = await runSource();
 
     if (!result.ok) return blank(slot, result.reason, result.hint ?? null);
     const measure: Measure = result.measure;
     const window = periodFrom(now(), slot, measure.resetsAt, measure.periodDays ?? null);
 
+    const isCostSource = slot.source === 'anthropic-cost' || slot.source === 'openai-cost';
+    const isBalanceSource = slot.source === 'deepseek-balance'
+      || slot.source === 'moonshot-balance' || slot.source === 'fireworks-balance';
+    let usedPercent = measure.usedPercent;
+    let spentUsd = measure.spentUsd;
+    let providerRemaining = measure.remainingUsd ?? null;
+    let percentOfAllowance = measure.percentOfAllowance ?? true;
+    if (isCostSource) {
+      const hasAllowance = slot.allowanceEntered && slot.allowanceUsd > 0;
+      if (hasAllowance && measure.spentUsd !== null) {
+        usedPercent = measure.spentUsd / slot.allowanceUsd * 100;
+        percentOfAllowance = true;
+      } else {
+        // No denominator was supplied by the provider and none was entered:
+        // keep the dollar figure without inventing a percentage of zero.
+        usedPercent = null;
+        percentOfAllowance = false;
+      }
+      providerRemaining = null;
+    } else if (isBalanceSource) {
+      if (slot.allowanceEntered && slot.allowanceUsd > 0 && providerRemaining !== null) {
+        // An entered allowance is an optional top-up reference: the row can
+        // show a share of it, but the provider's own remaining balance stays
+        // the source of truth. Debt (negative remaining) produces >100% used
+        // and is left truthful rather than clamped here.
+        usedPercent = Math.max(0, (slot.allowanceUsd - providerRemaining) / slot.allowanceUsd * 100);
+        percentOfAllowance = true;
+      } else {
+        usedPercent = null;
+        percentOfAllowance = false;
+      }
+      spentUsd = measure.spentUsd;
+    } else if (slot.source === 'openrouter-credits') {
+      percentOfAllowance = false;
+    }
+
     // A provider that publishes a daily series is drawn from it. One that only
     // publishes a live percentage — OpenCode — has no history to draw, so its
     // series is built from our own observations, persisted across reloads.
     // Without this every reading is a single marker and no trend is possible.
-    if (slot.source === 'opencode-usage' && options.samples) {
+    if (slot.source === 'opencode-usage' && options.samples && usedPercent !== null) {
       // The boundary is the period *start*, not the reset instant: the reset is
       // the period's end, so using it as a cutoff deletes the very samples this
       // call is about to record.
@@ -526,7 +653,7 @@ export function createCollector(options: {
       // under the window driving now are returned.
       const windowKey = measure.periodWindow ?? 'monthly';
       const series = options.samples.observe(
-        today, measure.usedPercent, now(), since, windowKey,
+        today, usedPercent, now(), since, windowKey,
       );
       if (series.length > 1) {
         // Kept as percentages, not converted to dollars and back. The provider
@@ -537,17 +664,6 @@ export function createCollector(options: {
       }
     }
 
-    // A provider with a dollar series gets a real curve; one that only reports
-    // a live percentage gets a single point, which the chart draws as a marker
-    // rather than a line it cannot justify. A sampled series is already a
-    // percentage, so it is drawn directly instead of being divided by dollars.
-    const samples = measure.samples ?? [];
-    const daily = samples.length > 0
-      ? percentSeriesRaw(samples, window.start, window.end, today, measure.usedPercent)
-      : measure.daily.length > 0
-        ? percentSeries(measure.daily, window.start, window.end, slot.allowanceUsd, measure.usedPercent)
-        : [{ day: today, percent: measure.usedPercent }];
-
     // Spend that stopped before the period end cannot be projected forward.
     // Token Pass reports nothing once the credit is gone, so a trailing rate
     // taken across those dead days is near zero and would name a hit day for
@@ -555,60 +671,88 @@ export function createCollector(options: {
     const lastActive = lastSpendDay(measure);
     const endedEarly = lastActive !== null && lastActive < today;
 
-    // Three rates, in order of how much they actually describe this period, and
-    // the row names the one it used because they are not interchangeable:
-    //
-    //   1. `recent` — the trailing seven days, the sharpest signal available.
-    //   2. `period` — the whole period's average, used only when the provider
-    //      refused to publish the history the trailing rate needs. Coarser, and
-    //      reported as such rather than passed off as a trailing rate.
-    //   3. none — a period too young to average, or spend that stopped early.
-    //
-    // Without step 2 a 402 from `/v1/report` silently removed the forecast from
-    // a subscription that still had a perfectly good balance reading, which is
-    // the state this whole path exists to get out of.
-    const trailing = endedEarly ? null : recentRate(daily);
-    // Only a provider that has a history, and was refused it, falls back to the
-    // period's average. A source that publishes no history at all keeps its
-    // single point: Codex and Antigravity have no period spend to average, and a
-    // line invented from "16% used, 24 days into a month" would be a rate their
-    // providers never published.
-    const periodAverage = trailing === null && !endedEarly && measure.historyRefused === true
-      ? periodRate(measure.usedPercent, window.start, today)
-      : null;
-    const ratePercentPerDay = trailing ?? periodAverage;
-    const rateBasis: RateBasis = trailing !== null
-      ? 'recent'
-      : periodAverage !== null
-        ? 'period'
-        : 'none';
-    const daysLeft = Math.max(0, daysBetween(today, window.renewal) - 1);
-    const projectedPercent = ratePercentPerDay === null
-      ? measure.usedPercent
-      : measure.usedPercent + ratePercentPerDay * daysLeft;
-
+    // A provider with a dollar series gets a real curve; one that only reports
+    // a live percentage gets a single point, which the chart draws as a marker
+    // rather than a line it cannot justify. A sampled series is already a
+    // percentage, so it is drawn directly instead of being divided by dollars.
+    // A dollar-only reading with no denominator has no percentage series to
+    // draw at all, so it carries no points and no fabricated rate.
+    let daily: PercentPoint[] = [];
+    let trailing: number | null = null;
+    let periodAverage: number | null = null;
+    let ratePercentPerDay: number | null = null;
+    let rateBasis: RateBasis = 'none';
+    let projectedPercent: number | null = null;
     let hitDay: string | null = null;
-    if (ratePercentPerDay !== null && ratePercentPerDay > 0 && measure.usedPercent < 100) {
-      const days = Math.ceil((100 - measure.usedPercent) / ratePercentPerDay);
-      if (days <= daysLeft) hitDay = addDays(today, days);
-    } else if (measure.usedPercent >= 100) {
-      hitDay = today;
+    if (usedPercent !== null) {
+      const samples = measure.samples ?? [];
+      daily = samples.length > 0
+        ? percentSeriesRaw(samples, window.start, window.end, today, usedPercent)
+        : measure.daily.length > 0
+          ? percentSeries(measure.daily, window.start, window.end, slot.allowanceUsd, usedPercent)
+          : [{ day: today, percent: usedPercent }];
+
+      // Three rates, in order of how much they actually describe this period, and
+      // the row names the one it used because they are not interchangeable:
+      //
+      //   1. `recent` — the trailing seven days, the sharpest signal available.
+      //   2. `period` — the whole period's average, used only when the provider
+      //      refused to publish the history the trailing rate needs. Coarser, and
+      //      reported as such rather than passed off as a trailing rate.
+      //   3. none — a period too young to average, or spend that stopped early.
+      //
+      // Without step 2 a 402 from `/v1/report` silently removed the forecast from
+      // a subscription that still had a perfectly good balance reading, which is
+      // the state this whole path exists to get out of.
+      trailing = endedEarly ? null : recentRate(daily);
+      // Only a provider that has a history, and was refused it, falls back to the
+      // period's average. A source that publishes no history at all keeps its
+      // single point: Codex and Antigravity have no period spend to average, and a
+      // line invented from "16% used, 24 days into a month" would be a rate their
+      // providers never published.
+      periodAverage = trailing === null && !endedEarly && measure.historyRefused === true
+        ? periodRate(usedPercent, window.start, today)
+        : null;
+      ratePercentPerDay = trailing ?? periodAverage;
+      rateBasis = trailing !== null
+        ? 'recent'
+        : periodAverage !== null
+          ? 'period'
+          : 'none';
+      const daysLeft = Math.max(0, daysBetween(today, window.renewal) - 1);
+      projectedPercent = ratePercentPerDay === null
+        ? usedPercent
+        : usedPercent + ratePercentPerDay * daysLeft;
+
+      if (ratePercentPerDay !== null && ratePercentPerDay > 0 && usedPercent < 100) {
+        const days = Math.ceil((100 - usedPercent) / ratePercentPerDay);
+        if (days <= daysLeft) hitDay = addDays(today, days);
+      } else if (usedPercent >= 100) {
+        hitDay = today;
+      }
     }
 
-    const spentUsd = measure.spentUsd;
+    const remainingUsd = usedPercent === null
+      ? providerRemaining
+      : providerRemaining !== null
+        ? providerRemaining
+        : spentUsd === null
+          ? null
+          : Math.max(0, slot.allowanceUsd - spentUsd);
     return {
       index: slot.index,
       kind: slot.kind,
       label: slot.label,
       source: slot.source,
       status: 'ok',
-      allowanceUsd: slot.allowanceUsd,
+      allowanceUsd: measure.allowanceUsd ?? slot.allowanceUsd,
       allowanceEntered: slot.allowanceEntered,
-      usedPercent: measure.usedPercent,
+      usedPercent,
       spentUsd,
-      // Null rather than zero when no spend was reported: a plan that publishes
-      // only a percentage has not left zero dollars, it has left an unknown one.
-      remainingUsd: spentUsd === null ? null : Math.max(0, slot.allowanceUsd - spentUsd),
+      // Provider-reported remaining balance wins. Otherwise compute only when
+      // a percentage exists, so a spend-only row with no denominator does not
+      // claim zero dollars left.
+      remainingUsd,
       ratePercentPerDay,
       rateBasis,
       projectedPercent,
@@ -620,12 +764,12 @@ export function createCollector(options: {
       daily,
       windows: measure.windows,
       periodWindow: measure.periodWindow ?? null,
-      percentOfAllowance: measure.percentOfAllowance ?? true,
+      percentOfAllowance,
       lastSpendDay: lastActive,
       // Live sources: the newest record the provider holds predates this period,
       // so a zero here may be a source that has not caught up rather than a
       // period with no spend.
-      staleSince: measure.usedPercent === 0 && measure.lastActivity !== null
+      staleSince: usedPercent === 0 && measure.lastActivity !== null
         && measure.lastActivity < window.start
         ? measure.lastActivity
         : null,

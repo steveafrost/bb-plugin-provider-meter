@@ -26,7 +26,11 @@ const slotSchema = z.object({
   index: z.number().int().nonnegative(),
   kind: z.string(),
   label: z.string(),
-  source: z.enum(['vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage']),
+  source: z.enum([
+    'vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage',
+    'openrouter-credits', 'deepseek-balance', 'moonshot-balance', 'fireworks-balance',
+    'anthropic-cost', 'openai-cost',
+  ]),
   status: z.enum(['ok', 'disabled', 'unauthenticated', 'unavailable']),
   allowanceUsd: z.number().finite().nonnegative(),
   allowanceEntered: z.boolean(),
@@ -36,7 +40,9 @@ const slotSchema = z.object({
   percentOfAllowance: z.boolean(),
   usedPercent: z.number().finite().nullable(),
   spentUsd: z.number().finite().nonnegative().nullable(),
-  remainingUsd: z.number().finite().nonnegative().nullable(),
+  // Negative debt is truthful for a provider-reported balance; the UI clamps
+  // only the drawn share.
+  remainingUsd: z.number().finite().nullable(),
   ratePercentPerDay: z.number().finite().nonnegative().nullable(),
   // Declared or the RPC strips it, and the row then cannot say whether the rate
   // beside it is a trailing slope or a whole-period average.
@@ -147,6 +153,12 @@ export const rpcContract = defineRpcContract({
       credentials: z.object({
         gatewayApiKey: z.object({ label: z.string(), isSet: z.boolean() }),
         opencodeApiKey: z.object({ label: z.string(), isSet: z.boolean() }),
+        openrouterApiKey: z.object({ label: z.string(), isSet: z.boolean() }),
+        deepseekApiKey: z.object({ label: z.string(), isSet: z.boolean() }),
+        moonshotApiKey: z.object({ label: z.string(), isSet: z.boolean() }),
+        fireworksApiKey: z.object({ label: z.string(), isSet: z.boolean() }),
+        anthropicAdminKey: z.object({ label: z.string(), isSet: z.boolean() }),
+        openaiAdminKey: z.object({ label: z.string(), isSet: z.boolean() }),
       }),
       /**
        * What each kind needs before it can report a number, keyed by kind.
@@ -230,8 +242,11 @@ function applicability(kind: string, field: 'Kind' | 'Label' | 'Allowance' | 'Re
       // Antigravity is the case that forced this. Its window is a share of a
       // weekly limit Google does not price at all, and the source reports
       // `percentOfAllowance: false`, so no figure here can reach a reading.
-      // Codex is the same shape for the same reason.
-      if (source === 'antigravity-usage' || source === 'codex-usage') {
+      // Codex is the same shape for the same reason, and OpenRouter supplies
+      // its own `total_credits` denominator. Cost and balance kinds do read a
+      // user allowance conditionally, so they keep the field.
+      if (source === 'antigravity-usage' || source === 'codex-usage'
+        || source === 'openrouter-credits') {
         return { applies: false, required: false };
       }
       // Never required now. It used to be required for a hand-entered plan, which
@@ -362,6 +377,9 @@ export function slotFieldSpecs(values: SlotValues) {
         // promise this plugin cannot keep.
         ? 'Not used: this plan reports a share of itself and no price, so no dollar figure is '
           + 'available and none is read. The row shows the share alone.'
+        : source === 'openrouter-credits'
+          ? 'Not used: OpenRouter reports its own credit pool, so the percentage and dollars use '
+            + 'that provider-supplied denominator rather than a figure entered here.'
         : source === 'opencode-usage'
           ? 'No default: this provider reports a percentage of a per-model limit, and does not say '
             + "which model. Enter that model's monthly limit to derive spend when the monthly window "
@@ -370,8 +388,16 @@ export function slotFieldSpecs(values: SlotValues) {
           : source === 'vercel-gateway'
             ? `Defaults to $${allowanceMeta.allowanceUsd}. The percentage and the dollars on this row `
               + 'both divide by this figure, so correct it if your pass is a different size.'
-            : `Defaults to $${allowanceMeta.allowanceUsd}; set your plan's real figure. `
-              + 'Your spend is divided by this to make the percentage, and the row prints dollars against it.',
+            : (source === 'deepseek-balance' || source === 'moonshot-balance'
+              || source === 'fireworks-balance')
+              ? 'No default: this provider reports a remaining balance, not a limit. Optional: enter a '
+                + 'USD top-up or budget to turn the balance into a percentage share; the row still '
+                + 'prints the provider\'s remaining balance.'
+              : (source === 'anthropic-cost' || source === 'openai-cost')
+                ? 'No default: this provider reports daily USD cost, not a limit. Optional: enter your '
+                  + 'own budget in USD to show a percentage spent; otherwise the row prints dollars spent.'
+                : `Defaults to $${allowanceMeta.allowanceUsd}; set your plan's real figure. `
+                  + 'Your spend is divided by this to make the percentage, and the row prints dollars against it.',
       value: typeof values[`slot${n}Allowance`] === 'number' ? values[`slot${n}Allowance`] as number : null,
       placeholder: known ? allowanceMeta.allowanceUsd : 'not set',
     }, 'Allowance');
@@ -383,7 +409,7 @@ export function slotFieldSpecs(values: SlotValues) {
       // comes from here", which told the reader to fix a field the collector had
       // stopped reading — and left them no way to know the date was right.
       description: `Fallback only, default ${allowanceMeta.renewalDay}. `
-        + 'Every source that publishes its own reset — all four do — overrides this. '
+        + 'Sources that publish their own reset — Vercel, OpenCode, Codex and Antigravity do — override this. '
         + 'It decides the period only when the provider returns no reset.',
       value: typeof values[`slot${n}RenewalDay`] === 'number' ? values[`slot${n}RenewalDay`] as number : null,
       placeholder: allowanceMeta.renewalDay,
@@ -477,17 +503,23 @@ function shellWords(value: string): string[] | null {
   return words;
 }
 
-/** The `VERCEL_TOKEN_PASS_API_KEY` entry from Otari's own credential file. */
-function readVercelGatewayEnvKey(home: string): string | null {
+const uniqueKeys = (values: (string | null | undefined)[]): string[] => [
+  ...new Set(values
+    .filter((value): value is string => typeof value === 'string')
+    .map(value => value.trim())
+    .filter(value => value.length > 0)),
+];
+
+/** Read one `NAME=value` assignment from a shell-style dotenv file. */
+function readEnvFileValue(path: string, name: string): string | null {
   try {
-    const path = join(home, '.config', 'vercel', 'ai-gateway.env');
     if (!existsSync(path)) return null;
     for (const rawLine of readFileSync(path, 'utf8').split(/\r?\n/)) {
       const line = rawLine.trim();
       if (line.length === 0 || line.startsWith('#')) continue;
       const equals = line.indexOf('=');
       if (equals < 0) continue;
-      if (line.slice(0, equals).trim() !== 'VERCEL_TOKEN_PASS_API_KEY') continue;
+      if (line.slice(0, equals).trim() !== name) continue;
       const fields = shellWords(line.slice(equals + 1));
       if (fields === null) return null;
       const value = fields[0]?.trim() ?? '';
@@ -499,21 +531,50 @@ function readVercelGatewayEnvKey(home: string): string | null {
   }
 }
 
-/** The `vercel-ai-gateway.key` entry from Pi's own auth file. */
-function readPiVercelGatewayKey(home: string): string | null {
+/** Read one api-key entry from Pi's auth file, ignoring oauth entries. */
+function readPiAuthKey(
+  home: string,
+  id: string,
+  accept?: (value: string) => boolean,
+): string | null {
   try {
     const path = join(home, '.pi', 'agent', 'auth.json');
     if (!existsSync(path)) return null;
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown> | null;
-    const entry = parsed?.['vercel-ai-gateway'];
-    if (!entry || typeof entry !== 'object') return null;
-    const value = (entry as { key?: unknown }).key;
-    if (typeof value !== 'string' || value.trim().length === 0) return null;
-    return value.trim();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const entry = parsed[id];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+    const record = entry as { type?: unknown; key?: unknown };
+    // Pi stores oauth tokens with type "oauth"; only api_key entries carry a
+    // reusable provider key.
+    if (record.type !== 'api_key') return null;
+    if (typeof record.key !== 'string') return null;
+    const value = record.key.trim();
+    if (value.length === 0) return null;
+    if (accept && !accept(value)) return null;
+    return value;
   } catch {
     return null;
   }
 }
+
+const envKey = (
+  env: NodeJS.ProcessEnv,
+  name: string,
+  accept?: (value: string) => boolean,
+): string | null => {
+  const raw = env[name];
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (value.length === 0) return null;
+  if (accept && !accept(value)) return null;
+  return value;
+};
+
+/** Anthropic Admin keys have a distinct prefix from ordinary API keys. */
+export const isAnthropicAdminKey = (value: string): boolean => value.startsWith('sk-ant-admin');
+/** OpenAI Admin keys have a distinct prefix from ordinary API keys. */
+export const isOpenAiAdminKey = (value: string): boolean => value.startsWith('sk-admin');
 
 /**
  * Vercel AI Gateway keys already on the machine, in preference order.
@@ -522,34 +583,22 @@ function readPiVercelGatewayKey(home: string): string | null {
  * reads as its upstream credential; Pi's auth file is the second source. These
  * are offered as fallbacks only: the stored plugin secret still answers first,
  * and a discovered key never replaces one that works.
- *
- * Never throws and never logs a value. A missing, unreadable or malformed file
- * contributes no candidate rather than taking the slot down.
  */
 export function readVercelGatewayKeys(home: string): string[] {
-  return [...new Set(
-    [readVercelGatewayEnvKey(home), readPiVercelGatewayKey(home)]
-      .filter((value): value is string => typeof value === 'string')
-      .map(value => value.trim())
-      .filter(value => value.length > 0),
-  )];
+  return uniqueKeys([
+    readEnvFileValue(join(home, '.config', 'vercel', 'ai-gateway.env'), 'VERCEL_TOKEN_PASS_API_KEY'),
+    readPiAuthKey(home, 'vercel-ai-gateway'),
+  ]);
 }
 
 /**
  * Reads the key OpenCode stored for itself, for use as a *fallback* only.
  *
- * A machine already signed in to OpenCode should not need the same credential
- * pasted into settings as well. But the two are not interchangeable: on this
- * machine the value in `auth.json` is an `sk-h...` gateway key that returns 401
- * from the usage endpoint under every header tried, while the `oc_s...` key the
- * endpoint wants is not written there at all. So this is offered as a candidate
- * after the configured key fails, and never in place of it.
- *
- * Returns null for every failure — missing file, unreadable file, unexpected
- * shape, no api-type entry. The caller cannot act on which one it was, and a
- * thrown error here would take the whole slot down over an optional fallback.
+ * `~/.config/opencode/.env` is the file Otari mounts as its upstream
+ * credential; `~/.local/share/opencode/auth.json` is OpenCode's own sign-in.
+ * Neither replaces a configured key, and every failure yields no candidate.
  */
-function readOpencodeAuthKeys(home: string): string[] {
+export function readOpencodeAuthKeys(home: string): string[] {
   try {
     const path = join(home, '.local', 'share', 'opencode', 'auth.json');
     if (!existsSync(path)) return [];
@@ -558,9 +607,11 @@ function readOpencodeAuthKeys(home: string): string[] {
     for (const [id, entry] of Object.entries(parsed)) {
       if (!id.startsWith('opencode')) continue;
       if (!entry || typeof entry !== 'object') continue;
-      const value = (entry as { key?: unknown }).key;
+      const record = entry as { type?: unknown; key?: unknown };
       // Only api-type entries carry a key; oauth entries hold an access token
       // that the usage endpoint does not accept.
+      if (record.type === 'oauth') continue;
+      const value = record.key;
       if (typeof value === 'string' && value.trim().length > 0) keys.push(value.trim());
     }
     return keys;
@@ -568,6 +619,70 @@ function readOpencodeAuthKeys(home: string): string[] {
     return [];
   }
 }
+
+export function readOpencodeKeys(home: string): string[] {
+  return uniqueKeys([
+    readEnvFileValue(join(home, '.config', 'opencode', '.env'), 'OPENCODE_GO_API_KEY'),
+    ...readOpencodeAuthKeys(home),
+  ]);
+}
+
+export function readOpenrouterKeys(home: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  return uniqueKeys([
+    envKey(env, 'OPENROUTER_API_KEY'),
+    readPiAuthKey(home, 'openrouter'),
+  ]);
+}
+
+export function readDeepseekKeys(home: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  return uniqueKeys([
+    envKey(env, 'DEEPSEEK_API_KEY'),
+    readPiAuthKey(home, 'deepseek'),
+  ]);
+}
+
+export function readMoonshotKeys(home: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  return uniqueKeys([
+    envKey(env, 'MOONSHOT_API_KEY'),
+    readPiAuthKey(home, 'moonshot'),
+  ]);
+}
+
+export function readFireworksKeys(home: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  return uniqueKeys([
+    envKey(env, 'FIREWORKS_API_KEY'),
+    readPiAuthKey(home, 'fireworks'),
+  ]);
+}
+
+export function readAnthropicKeys(home: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  return uniqueKeys([
+    envKey(env, 'ANTHROPIC_ADMIN_KEY'),
+    envKey(env, 'ANTHROPIC_API_KEY', isAnthropicAdminKey),
+    readPiAuthKey(home, 'anthropic', isAnthropicAdminKey),
+  ]);
+}
+
+export function readOpenaiKeys(home: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  return uniqueKeys([
+    envKey(env, 'OPENAI_ADMIN_KEY'),
+    envKey(env, 'OPENAI_API_KEY', isOpenAiAdminKey),
+    readPiAuthKey(home, 'openai', isOpenAiAdminKey),
+  ]);
+}
+
+const CREDENTIAL_LABELS = {
+  gatewayApiKey: 'Vercel AI Gateway API key',
+  opencodeApiKey: 'OpenCode API key',
+  openrouterApiKey: 'OpenRouter API key',
+  deepseekApiKey: 'DeepSeek API key',
+  moonshotApiKey: 'Moonshot AI API key',
+  fireworksApiKey: 'Fireworks API key',
+  anthropicAdminKey: 'Anthropic Admin API key',
+  openaiAdminKey: 'OpenAI Admin API key',
+} as const;
+
+type CredentialName = keyof typeof CREDENTIAL_LABELS;
 
 /**
  * Asks BB's own Codex provider for the plan's usage.
@@ -646,7 +761,43 @@ export default function plugin(bb: BbPluginApi) {
       type: 'string',
       label: 'OpenCode API key',
       secret: true,
-      description: 'The `oc_s_...` key bb already calls OpenCode with. Sent as a Bearer token to the usage endpoint.',
+      description: 'Optional. The `oc_s_...` key bb already calls OpenCode with. Sent as a Bearer token to the usage endpoint. When empty, the plugin finds a key in ~/.config/opencode/.env or OpenCode\'s auth.json.',
+    },
+    openrouterApiKey: {
+      type: 'string',
+      label: 'OpenRouter API key',
+      secret: true,
+      description: 'Optional. OpenRouter API key used to read the credit pool or a key spending limit. When empty, the plugin checks OPENROUTER_API_KEY and Pi auth.json.',
+    },
+    deepseekApiKey: {
+      type: 'string',
+      label: 'DeepSeek API key',
+      secret: true,
+      description: 'Optional. DeepSeek API key used to read the USD account balance. When empty, the plugin checks DEEPSEEK_API_KEY and Pi auth.json.',
+    },
+    moonshotApiKey: {
+      type: 'string',
+      label: 'Moonshot AI API key',
+      secret: true,
+      description: 'Optional. Moonshot AI API key used to read the USD account balance. When empty, the plugin checks MOONSHOT_API_KEY and Pi auth.json.',
+    },
+    fireworksApiKey: {
+      type: 'string',
+      label: 'Fireworks API key',
+      secret: true,
+      description: 'Optional. Fireworks API key for the reverse-engineered gRPC balance endpoint (not a documented public API). When empty, the plugin checks FIREWORKS_API_KEY and Pi auth.json.',
+    },
+    anthropicAdminKey: {
+      type: 'string',
+      label: 'Anthropic Admin API key',
+      secret: true,
+      description: 'Optional. Anthropic Admin API key (`sk-ant-admin...`) for the organization cost report. A regular Anthropic API key cannot read it. When empty, the plugin checks ANTHROPIC_ADMIN_KEY, an admin-prefixed ANTHROPIC_API_KEY, and Pi auth.json.',
+    },
+    openaiAdminKey: {
+      type: 'string',
+      label: 'OpenAI Admin API key',
+      secret: true,
+      description: 'Optional. OpenAI Admin API key (`sk-admin-...`) for the organization costs report. A regular OpenAI API key cannot read it. When empty, the plugin checks OPENAI_ADMIN_KEY, an admin-prefixed OPENAI_API_KEY, and Pi auth.json.',
     },
     // The sidebar widget's shape, kept declarative because it is one scalar the
     // host already re-reads live into `useSettings()`: the strip re-renders the
@@ -696,7 +847,7 @@ export default function plugin(bb: BbPluginApi) {
    * leaving the reader to discover it from a row that says "Not configured".
    */
   async function prerequisites(
-    credentials: { gatewayApiKey: { isSet: boolean }; opencodeApiKey: { isSet: boolean } },
+    credentials: Record<CredentialName, { label: string; isSet: boolean }>,
   ): Promise<Record<string, Prerequisite[]>> {
     // Asked for every kind the catalogue can offer, not only the ones a slot
     // tracks: the picker has to be able to say what Antigravity would need the
@@ -764,24 +915,69 @@ export default function plugin(bb: BbPluginApi) {
         },
       ];
 
+    const credential = (
+      key: CredentialName,
+      label: string,
+      detail: string,
+    ): Prerequisite => ({
+      kind: 'credential',
+      label,
+      isSet: credentials[key].isSet,
+      detail,
+    });
     return {
-      'vercel-token-pass': [{
-        kind: 'credential',
-        label: 'Vercel AI Gateway API key',
-        isSet: credentials.gatewayApiKey.isSet,
-        detail: 'Works with no key when Otari or Pi already holds a Vercel AI Gateway key on this '
-          + 'machine. Otherwise paste the `vck_...` key in the key field above the slots.',
-      }],
-      'opencode-go': [{
-        kind: 'credential',
-        label: 'OpenCode API key',
-        // A machine signed in to OpenCode needs no key pasted here, and the
-        // fallback is discovered at read time. Saying "set" whenever the stored
-        // key is absent would be a guess, so the detail names the alternative.
-        isSet: credentials.opencodeApiKey.isSet,
-        detail: 'Works with no key when OpenCode is signed in on this machine. Otherwise paste '
-          + 'the `oc_s_...` key in the key field above the slots.',
-      }],
+      'vercel-token-pass': [credential(
+        'gatewayApiKey',
+        'Vercel AI Gateway API key',
+        'Works with no key when Otari, Pi or the machine environment already holds a Vercel AI '
+          + 'Gateway key. Otherwise paste the `vck_...` key in the key field above the slots.',
+      )],
+      'opencode-go': [credential(
+        'opencodeApiKey',
+        'OpenCode API key',
+        // A machine signed in to OpenCode or holding its .env needs no key
+        // pasted here; both are discovered at read time.
+        'Works with no key when ~/.config/opencode/.env or OpenCode\'s auth.json supplies one. '
+          + 'Otherwise paste the `oc_s_...` key in the key field above the slots.',
+      )],
+      openrouter: [credential(
+        'openrouterApiKey',
+        'OpenRouter API key',
+        'Needs an OpenRouter API key. A management key can read /credits; an ordinary key needs '
+          + 'a spending limit for /key to produce a percentage. Discovered from OPENROUTER_API_KEY or Pi auth.',
+      )],
+      deepseek: [credential(
+        'deepseekApiKey',
+        'DeepSeek API key',
+        'Needs a DeepSeek API key. Reads the USD balance; a balance reported only in CNY is '
+          + 'reported as unavailable. Discovered from DEEPSEEK_API_KEY or Pi auth.',
+      )],
+      moonshot: [credential(
+        'moonshotApiKey',
+        'Moonshot AI API key',
+        'Needs a Moonshot AI API key for the USD balance endpoint. Discovered from '
+          + 'MOONSHOT_API_KEY or Pi auth.',
+      )],
+      fireworks: [credential(
+        'fireworksApiKey',
+        'Fireworks API key',
+        'Needs a Fireworks API key for the reverse-engineered gRPC balance endpoint — not a '
+          + 'documented public API, so it may change. Discovered from FIREWORKS_API_KEY or Pi auth.',
+      )],
+      anthropic: [credential(
+        'anthropicAdminKey',
+        'Anthropic Admin API key',
+        'Needs an Anthropic Admin API key (`sk-ant-admin...`); a regular Anthropic API key cannot '
+          + 'read the organization cost report. Discovered from ANTHROPIC_ADMIN_KEY, an admin-prefixed '
+          + 'ANTHROPIC_API_KEY, or Pi auth.',
+      )],
+      openai: [credential(
+        'openaiAdminKey',
+        'OpenAI Admin API key',
+        'Needs an OpenAI Admin API key (`sk-admin-...`); a regular OpenAI API key cannot read '
+          + 'the organization costs report. Discovered from OPENAI_ADMIN_KEY, an admin-prefixed '
+          + 'OPENAI_API_KEY, or Pi auth.',
+      )],
       codex: codexKnown,
       antigravity: antigravityEntries,
     };
@@ -802,17 +998,28 @@ export default function plugin(bb: BbPluginApi) {
         ? antigravity.read(refresh)
         : Promise.resolve(null),
     ]);
+    const home = homedir();
     return collector.measure(
       current,
       {
         gateway: asKey('gatewayApiKey'),
         opencode: asKey('opencodeApiKey'),
-        // Read fresh on every snapshot: signing in to OpenCode is a terminal
-        // action, so the plugin must not cache a "not signed in" verdict from
-        // before it happened.
-        opencodeFallbacks: readOpencodeAuthKeys(homedir()),
-        // Same reason: the Vercel credential files can change without a reload.
-        gatewayFallbacks: readVercelGatewayKeys(homedir()),
+        // Read fresh on every snapshot: signing in or changing a credential file
+        // is a terminal action, so the plugin must not cache a stale verdict.
+        opencodeFallbacks: readOpencodeKeys(home),
+        gatewayFallbacks: readVercelGatewayKeys(home),
+        openrouter: asKey('openrouterApiKey'),
+        openrouterFallbacks: readOpenrouterKeys(home),
+        deepseek: asKey('deepseekApiKey'),
+        deepseekFallbacks: readDeepseekKeys(home),
+        moonshot: asKey('moonshotApiKey'),
+        moonshotFallbacks: readMoonshotKeys(home),
+        fireworks: asKey('fireworksApiKey'),
+        fireworksFallbacks: readFireworksKeys(home),
+        anthropic: asKey('anthropicAdminKey'),
+        anthropicFallbacks: readAnthropicKeys(home),
+        openai: asKey('openaiAdminKey'),
+        openaiFallbacks: readOpenaiKeys(home),
         codex,
         // Asked only when the quota did not answer: a working provider needs no
         // explanation, and the setup call is a second round trip.
@@ -865,16 +1072,38 @@ export default function plugin(bb: BbPluginApi) {
       // A stored secret is the first choice, but a key discovered on the machine
       // means the row can read without one, so the settings page must not claim
       // a key is still needed.
-      const hasGatewayKey = isSet('gatewayApiKey') || readVercelGatewayKeys(homedir()).length > 0;
-      const credentials = {
-        gatewayApiKey: {
-          label: 'Vercel AI Gateway API key',
-          isSet: hasGatewayKey,
-        },
-        opencodeApiKey: {
-          label: 'OpenCode API key',
-          isSet: isSet('opencodeApiKey'),
-        },
+      const home = homedir();
+      const status = (key: CredentialName, configured: string, discovered: string[]): {
+        label: string; isSet: boolean;
+      } => ({
+        label: CREDENTIAL_LABELS[key],
+        isSet: isSet(configured) || discovered.length > 0,
+      });
+      const credentials: Record<CredentialName, { label: string; isSet: boolean }> = {
+        gatewayApiKey: status(
+          'gatewayApiKey', 'gatewayApiKey', readVercelGatewayKeys(home),
+        ),
+        opencodeApiKey: status(
+          'opencodeApiKey', 'opencodeApiKey', readOpencodeKeys(home),
+        ),
+        openrouterApiKey: status(
+          'openrouterApiKey', 'openrouterApiKey', readOpenrouterKeys(home),
+        ),
+        deepseekApiKey: status(
+          'deepseekApiKey', 'deepseekApiKey', readDeepseekKeys(home),
+        ),
+        moonshotApiKey: status(
+          'moonshotApiKey', 'moonshotApiKey', readMoonshotKeys(home),
+        ),
+        fireworksApiKey: status(
+          'fireworksApiKey', 'fireworksApiKey', readFireworksKeys(home),
+        ),
+        anthropicAdminKey: status(
+          'anthropicAdminKey', 'anthropicAdminKey', readAnthropicKeys(home),
+        ),
+        openaiAdminKey: status(
+          'openaiAdminKey', 'openaiAdminKey', readOpenaiKeys(home),
+        ),
       };
       return {
         slots: Array.from({ length: SLOT_COUNT }, (_, index) => ({

@@ -168,7 +168,10 @@ describe('config catalogue', () => {
     // "Gemini" plan a hand-entered slot used to represent was the same
     // subscription read by bookkeeping, and it is the CLI that makes it a
     // measurement.
-    expect([...CATALOG]).toEqual(['vercel-token-pass', 'opencode-go', 'codex', 'antigravity']);
+    expect([...CATALOG]).toEqual([
+      'vercel-token-pass', 'opencode-go', 'codex', 'antigravity',
+      'openrouter', 'deepseek', 'moonshot', 'fireworks', 'anthropic', 'openai',
+    ]);
   });
 
   it('gives every kind a source that reads the provider itself', () => {
@@ -176,12 +179,19 @@ describe('config catalogue', () => {
     // claim: every catalogue entry is measured by a source function, and the
     // four sources are exactly the four the collector can dispatch to.
     const sources = Object.values(KIND_META).map(meta => meta.source);
-    expect(new Set(sources)).toEqual(
-      new Set(['vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage']),
-    );
+    const allSources = [
+      'vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage',
+      'openrouter-credits', 'deepseek-balance', 'moonshot-balance',
+      'fireworks-balance', 'anthropic-cost', 'openai-cost',
+    ];
+    expect(new Set(sources)).toEqual(new Set(allSources));
     for (const [kind, meta] of Object.entries(KIND_META)) {
-      expect(['vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage'], kind)
-        .toContain(meta.source);
+      expect(allSources, kind).toContain(meta.source);
+    }
+    // New kinds never invent a dollar default and use the calendar default.
+    for (const kind of ['openrouter', 'deepseek', 'moonshot', 'fireworks', 'anthropic', 'openai'] as const) {
+      expect(KIND_META[kind].allowanceUsd, kind).toBe(0);
+      expect(KIND_META[kind].renewalDay, kind).toBe(1);
     }
   });
 

@@ -13,6 +13,8 @@ import { CATALOG, KIND_META, NO_KIND, readSlots } from './config.js';
  */
 const LIVE_SOURCES = [
   'vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage',
+  'openrouter-credits', 'deepseek-balance', 'moonshot-balance',
+  'fireworks-balance', 'anthropic-cost', 'openai-cost',
 ] as const;
 
 const NOW = Date.parse('2026-11-09T12:00:00.000Z');

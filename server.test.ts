@@ -87,6 +87,46 @@ describe('snapshot schema', () => {
     expect(parsed.slots[0]!.usedPercent).toBe(97);
   });
 
+  it('round-trips a dollar-only row with null usedPercent and negative debt', () => {
+    const parsed = snapshotSchema.parse({
+      ...snapshot,
+      slots: [{
+        ...slot,
+        kind: 'deepseek',
+        source: 'deepseek-balance',
+        usedPercent: null,
+        spentUsd: null,
+        remainingUsd: -5,
+        ratePercentPerDay: null,
+        rateBasis: 'none',
+        projectedPercent: null,
+        hitDay: null,
+        daily: [],
+        percentOfAllowance: false,
+      }],
+    });
+    expect(parsed.slots[0]).toMatchObject({
+      usedPercent: null,
+      remainingUsd: -5,
+      rateBasis: 'none',
+      projectedPercent: null,
+      hitDay: null,
+      daily: [],
+    });
+  });
+
+  it('accepts every new source name in the snapshot source enum', () => {
+    for (const source of [
+      'openrouter-credits', 'deepseek-balance', 'moonshot-balance',
+      'fireworks-balance', 'anthropic-cost', 'openai-cost',
+    ] as const) {
+      expect(snapshotSchema.parse({
+        ...snapshot,
+        slots: [{ ...slot, source }],
+      }).slots[0]!.source).toBe(source);
+    }
+  });
+
   it('rejects an unknown top-level key instead of silently passing it on', () => {
     expect(() => snapshotSchema.parse({ ...snapshot, combined: {} })).toThrow();
   });

@@ -764,3 +764,120 @@ describe('the pace strip', () => {
     expect(sidebar.querySelectorAll('svg')).toHaveLength(0);
   });
 });
+describe('dollar-only rows', () => {
+  const balanceSlot = (over: Parameters<typeof slot>[0]) => slot({
+    kind: 'deepseek',
+    label: 'DeepSeek',
+    source: 'deepseek-balance',
+    usedPercent: null,
+    spentUsd: null,
+    remainingUsd: 49.59,
+    daily: [],
+    ...over,
+  });
+
+  it('shows the provider-reported remaining money and a neutral track with a title', async () => {
+    const view = await stripWith(snapshot([balanceSlot({ index: 0 })]));
+    await view.findByText('DeepSeek');
+    expect(view.getByText('$49.59 left')).toBeTruthy();
+    expect(view.getByTitle('$49.59 left')).toBeTruthy();
+    expect(view.queryByText(/% left/)).toBeNull();
+    const circles = circlesIn(sidebar);
+    expect(circles).toHaveLength(1);
+    expect(circles[0]!.getAttribute('stroke')).toBe('currentColor');
+    expect(circles[0]!.getAttribute('stroke-dasharray')).toBeNull();
+    expect(circles[0]!.getAttribute('stroke')).not.toContain('var(--');
+  });
+
+  it('shows dollars spent when there is no remaining balance', async () => {
+    const view = await stripWith(snapshot([balanceSlot({
+      index: 0,
+      kind: 'anthropic',
+      label: 'Anthropic Claude API',
+      source: 'anthropic-cost',
+      remainingUsd: null,
+      spentUsd: 12.5,
+    })]));
+    await view.findByText('Anthropic Claude API');
+    expect(view.getByText('$12.50 spent')).toBeTruthy();
+    expect(view.getByTitle('$12.50 spent')).toBeTruthy();
+  });
+
+  it('shows an em dash when neither dollars figure was reported', async () => {
+    const view = await stripWith(snapshot([balanceSlot({
+      index: 0,
+      remainingUsd: null,
+      spentUsd: null,
+    })]));
+    await view.findByText('DeepSeek');
+    expect(view.getByText('—')).toBeTruthy();
+    expect(view.getByTitle('—')).toBeTruthy();
+    expect(circlesIn(sidebar)).toHaveLength(1);
+  });
+
+  it('draws a neutral segmented track with no lit ticks', async () => {
+    const view = await stripWith(
+      snapshot([balanceSlot({ index: 0 })]),
+      { stripStyle: 'segmented' },
+    );
+    await view.findByText('$49.59 left');
+    const ticks = Array.from(sidebar.querySelectorAll<HTMLElement>('[data-pace-tick]'));
+    expect(ticks).toHaveLength(20);
+    expect(ticks.every(tick => !tick.hasAttribute('data-lit'))).toBe(true);
+    expect(ticks[0]!.style.background).toContain('color-mix');
+    expect(ticks[0]!.style.background).not.toContain('var(--success)');
+  });
+
+  it('sorts after percent rows and keeps slot order among dollar rows', async () => {
+    const view = await stripWith(snapshot([
+      balanceSlot({ index: 3, label: 'Late Dollar', remainingUsd: 42 }),
+      slot({ index: 0, label: 'Low Percent', usedPercent: 90, remainingUsd: 15 }),
+      balanceSlot({ index: 1, label: 'Early Dollar', kind: 'moonshot', source: 'moonshot-balance', remainingUsd: 7 }),
+    ]));
+    await view.findByText('Low Percent');
+    const text = Array.from(sidebar.querySelectorAll('[data-live-provider]'))
+      .map(node => node.textContent ?? '');
+    const low = text.findIndex(entry => entry.includes('Low Percent'));
+    const early = text.findIndex(entry => entry.includes('Early Dollar'));
+    const late = text.findIndex(entry => entry.includes('Late Dollar'));
+    expect(low).toBeGreaterThanOrEqual(0);
+    expect(low).toBeLessThan(early);
+    expect(early).toBeLessThan(late);
+  });
+
+  it('never hides a dollar-only row or counts it as spent or in trouble', async () => {
+    const view = await stripWith(snapshot([
+      balanceSlot({
+        index: 0,
+        remainingUsd: 0,
+        hitDay: day(5),
+      }),
+      slot({
+        index: 1,
+        label: 'Spent Percent',
+        usedPercent: 100,
+        remainingUsd: 0,
+      }),
+    ]));
+    await view.findByText('DeepSeek');
+    expect(view.getByText('$0.00 left')).toBeTruthy();
+    expect(view.queryByText('All allowances spent')).toBeNull();
+    const circles = circlesIn(sidebar).filter(circle => circle.getAttribute('stroke') !== 'currentColor');
+    // Only the hidden percent row would draw a coloured arc; the dollar row
+    // stays neutral even with a hitDay set.
+    expect(circles).toHaveLength(0);
+    expect(view.getByRole('button', { name: 'Show 1 hidden subscription' })).toBeTruthy();
+  });
+
+  it('keeps a dollar-only row visible beside an all-spent percent row', async () => {
+    const view = await stripWith(snapshot([
+      balanceSlot({ index: 0 }),
+      slot({ index: 1, label: 'Spent Percent', usedPercent: 100, remainingUsd: 0 }),
+    ]));
+    await view.findByText('DeepSeek');
+    expect(view.queryByText('All allowances spent')).toBeNull();
+    expect(view.queryByText('Spent Percent')).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: 'Show 1 hidden subscription' }));
+    expect(await view.findByText('Spent Percent')).toBeTruthy();
+  });
+});

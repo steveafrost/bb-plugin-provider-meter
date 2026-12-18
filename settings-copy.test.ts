@@ -176,7 +176,8 @@ describe('per-kind field rules', () => {
       // the rule *says* varies by source now: an untracked slot reads nothing,
       // and the two share-only plans have no allowance this field could feed.
       expect(rule!.applies, option.value).toBe(
-        option.value !== NO_KIND && option.value !== 'codex' && option.value !== 'antigravity',
+        option.value !== NO_KIND && option.value !== 'codex'
+          && option.value !== 'antigravity' && option.value !== 'openrouter',
       );
     }
   });
@@ -198,8 +199,11 @@ describe('per-kind field rules', () => {
     for (const [kind, meta] of Object.entries(KIND_META)) {
       // Every source here is one the collector dispatches to. A kind whose source
       // is not in this list would advertise a measurement nothing performs.
-      expect(['vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage'], kind)
-        .toContain(meta.source);
+      expect([
+        'vercel-gateway', 'opencode-usage', 'codex-usage', 'antigravity-usage',
+        'openrouter-credits', 'deepseek-balance', 'moonshot-balance',
+        'fireworks-balance', 'anthropic-cost', 'openai-cost',
+      ], kind).toContain(meta.source);
       expect(ruleFor(kind, 'RenewalDay').applies, kind).toBe(true);
     }
     // The allowance is the one field that is not universal now: it is shown
@@ -207,8 +211,12 @@ describe('per-kind field rules', () => {
     for (const kind of ['vercel-token-pass', 'opencode-go']) {
       expect(ruleFor(kind, 'Allowance').applies, kind).toBe(true);
     }
-    for (const kind of ['codex', 'antigravity']) {
+    for (const kind of ['codex', 'antigravity', 'openrouter']) {
       expect(ruleFor(kind, 'Allowance').applies, kind).toBe(false);
+    }
+    // Cost and balance kinds accept an optional user allowance as denominator.
+    for (const kind of ['anthropic', 'openai', 'deepseek', 'moonshot', 'fireworks']) {
+      expect(ruleFor(kind, 'Allowance').applies, kind).toBe(true);
     }
   });
 });

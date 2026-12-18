@@ -333,6 +333,21 @@ const inTrouble = (slot: SlotSnapshot): boolean =>
 const remainingPercent = (slot: SlotSnapshot): number =>
   Math.max(0, 100 - (slot.usedPercent ?? 0));
 
+const usd = (value: number): string =>
+  new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value);
+
+/** What a dollar-only row says instead of "N% left". */
+const dollarOnlyText = (slot: SlotSnapshot): string => {
+  if (slot.remainingUsd !== null) return `${usd(slot.remainingUsd)} left`;
+  if (slot.spentUsd !== null) return `${usd(slot.spentUsd)} spent`;
+  return '—';
+};
+
 type RingState = 'good' | 'watch' | 'critical';
 
 /**
@@ -374,7 +389,30 @@ const RING_TEXT: Record<RingState, string> = {
  * comparing two rings is comparing two answers to the same question.
  */
 function Ring({ slot }: { slot: SlotSnapshot }) {
-  const used = Math.max(0, Math.min(100, slot.usedPercent ?? 0));
+  if (slot.usedPercent === null) {
+    // No share means no arc and no traffic-light colour: draw only a neutral
+    // track, so the ring cannot be mistaken for a spent allowance.
+    return (
+      <svg
+        width={16}
+        height={16}
+        viewBox={`0 0 ${VIEW} ${VIEW}`}
+        aria-hidden
+        style={{ display: 'block', flexShrink: 0 }}
+      >
+        <circle
+          cx={VIEW / 2}
+          cy={VIEW / 2}
+          r={RADIUS}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity={0.18}
+          strokeWidth={STROKE}
+        />
+      </svg>
+    );
+  }
+  const used = Math.max(0, Math.min(100, slot.usedPercent));
   const remaining = 100 - used;
   // Every ring uses the same green/yellow/red scale, so its colour means the
   // same thing beside any provider and the provider palette stays on the chart.
@@ -436,6 +474,26 @@ function Ring({ slot }: { slot: SlotSnapshot }) {
 const SEGMENTS = 20;
 
 function SegmentedBar({ slot }: { slot: SlotSnapshot }) {
+  if (slot.usedPercent === null) {
+    // A dollar-only row has no share to light ticks with: draw the neutral
+    // track only, matching the ring above.
+    return (
+      <span
+        aria-hidden
+        className="flex h-2.5 min-w-10 flex-1 items-stretch gap-px"
+        style={{ color: 'var(--foreground)' }}
+      >
+        {Array.from({ length: SEGMENTS }, (_, index) => (
+          <span
+            key={index}
+            data-pace-tick=""
+            className="min-w-0 flex-1 rounded-[1px]"
+            style={{ background: 'color-mix(in oklab, currentColor 18%, transparent)' }}
+          />
+        ))}
+      </span>
+    );
+  }
   const remaining = Math.max(0, Math.min(100, remainingPercent(slot)));
   const state = ringState(slot);
   const color = RING_COLOR[state];
@@ -541,23 +599,27 @@ function Row({
   style: StripStyle;
   live: ReturnType<typeof useLiveRate>;
 }) {
+  const dollarOnly = slot.usedPercent === null;
   const state = ringState(slot);
   const remaining = remainingPercent(slot);
   const reading = liveReadingFor(slot.kind, live);
+  const text = dollarOnly ? dollarOnlyText(slot) : `${remaining.toFixed(0)}% left`;
   const percentage = (
     <span
       className="shrink-0 tabular-nums font-medium"
       // The number follows the ring's traffic light, so a single glance at
-      // the figure and the arc gives the same verdict.
-      style={{ color: RING_TEXT[state] }}
+      // the figure and the arc gives the same verdict. A dollar-only row has
+      // no share verdict, so its money text stays neutral.
+      style={{ color: dollarOnly ? 'var(--foreground)' : RING_TEXT[state] }}
     >
-      {`${remaining.toFixed(0)}% left`}
+      {text}
     </span>
   );
   if (style === 'segmented') {
     return (
       <span
         data-live-provider={slot.kind}
+        title={dollarOnly ? text : undefined}
         className="flex flex-col gap-0.5 text-[11px] leading-tight"
       >
         <span className="flex min-h-4 items-center gap-1.5">
@@ -579,6 +641,7 @@ function Row({
   return (
     <span
       data-live-provider={slot.kind}
+      title={dollarOnly ? text : undefined}
       className="flex min-h-4 items-center gap-1.5 text-[11px] leading-tight"
     >
       <Ring slot={slot} />
@@ -659,14 +722,22 @@ function Strip({
   // ties keep their configured slot order.
   const readable = (snapshot?.slots ?? [])
     .filter(slot => slot.status === 'ok')
-    .sort((a, b) => remainingPercent(b) - remainingPercent(a) || a.index - b.index);
+    .sort((a, b) => {
+      const aDollar = a.usedPercent === null;
+      const bDollar = b.usedPercent === null;
+      if (aDollar !== bDollar) return aDollar ? 1 : -1;
+      if (aDollar) return a.index - b.index;
+      return remainingPercent(b) - remainingPercent(a) || a.index - b.index;
+    });
   // Allowances without capacity are hidden at rest: spent ones and ones whose
   // source gave no reading. Revealing puts the spent rows back in the same
   // remaining-share order, which leaves them at the bottom, and names the
   // unreadable ones. Nothing is dropped from the count, so a tracked slot with
   // no number is one hover away rather than missing from the widget.
-  const spent = readable.filter(slot => remainingPercent(slot) <= 0);
-  const shown = revealHidden ? readable : readable.filter(slot => remainingPercent(slot) > 0);
+  const spent = readable.filter(slot => slot.usedPercent !== null && remainingPercent(slot) <= 0);
+  const shown = revealHidden
+    ? readable
+    : readable.filter(slot => slot.usedPercent === null || remainingPercent(slot) > 0);
   const unreadLabel = (snapshot?.slots ?? [])
     .filter(slot => slot.status !== 'ok' && slot.status !== 'disabled')
     .map(slot => slot.label);

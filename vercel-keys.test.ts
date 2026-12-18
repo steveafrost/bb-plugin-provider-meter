@@ -68,7 +68,7 @@ describe('readVercelGatewayKeys', () => {
 
   it('reads the auth.json key and ignores malformed JSON', () => {
     const good = makeHome();
-    writeAuth(good, JSON.stringify({ 'vercel-ai-gateway': { type: 'api', key: 'vck_auth' } }));
+    writeAuth(good, JSON.stringify({ 'vercel-ai-gateway': { type: 'api_key', key: 'vck_auth' } }));
     expect(readVercelGatewayKeys(good)).toEqual(['vck_auth']);
 
     const bad = makeHome();
@@ -78,23 +78,23 @@ describe('readVercelGatewayKeys', () => {
 
   it('ignores empty or non-string auth.json values', () => {
     const empty = makeHome();
-    writeAuth(empty, JSON.stringify({ 'vercel-ai-gateway': { key: '   ' } }));
+    writeAuth(empty, JSON.stringify({ 'vercel-ai-gateway': { type: 'api_key', key: '   ' } }));
     expect(readVercelGatewayKeys(empty)).toEqual([]);
 
     const number = makeHome();
-    writeAuth(number, JSON.stringify({ 'vercel-ai-gateway': { key: 42 } }));
+    writeAuth(number, JSON.stringify({ 'vercel-ai-gateway': { type: 'api_key', key: 42 } }));
     expect(readVercelGatewayKeys(number)).toEqual([]);
   });
 
   it('prefers the env file, dedupes, and trims candidates', () => {
     const home = makeHome();
     writeEnv(home, 'VERCEL_TOKEN_PASS_API_KEY="  vck_same  "\n');
-    writeAuth(home, JSON.stringify({ 'vercel-ai-gateway': { key: 'vck_same' } }));
+    writeAuth(home, JSON.stringify({ 'vercel-ai-gateway': { type: 'api_key', key: 'vck_same' } }));
     expect(readVercelGatewayKeys(home)).toEqual(['vck_same']);
 
     const both = makeHome();
     writeEnv(both, 'VERCEL_TOKEN_PASS_API_KEY=vck_env\n');
-    writeAuth(both, JSON.stringify({ 'vercel-ai-gateway': { key: 'vck_pi' } }));
+    writeAuth(both, JSON.stringify({ 'vercel-ai-gateway': { type: 'api_key', key: 'vck_pi' } }));
     expect(readVercelGatewayKeys(both)).toEqual(['vck_env', 'vck_pi']);
   });
 });

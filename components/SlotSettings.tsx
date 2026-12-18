@@ -28,6 +28,12 @@ type CredentialKey = keyof Credentials;
 const SOURCE_CREDENTIAL: Partial<Record<string, CredentialKey>> = {
   'vercel-gateway': 'gatewayApiKey',
   'opencode-usage': 'opencodeApiKey',
+  'openrouter-credits': 'openrouterApiKey',
+  'deepseek-balance': 'deepseekApiKey',
+  'moonshot-balance': 'moonshotApiKey',
+  'fireworks-balance': 'fireworksApiKey',
+  'anthropic-cost': 'anthropicAdminKey',
+  'openai-cost': 'openaiAdminKey',
 };
 
 /**
@@ -58,6 +64,18 @@ function slotNeeds(source: string): string {
       return 'Reads your plan’s quota through BB’s Codex provider. Nothing to enter — sign in on BB’s Providers page.';
     case 'antigravity-usage':
       return 'Reads the quota the Antigravity CLI reports for your Google plan. Nothing to enter — the CLI’s own sign-in is all it needs.';
+    case 'openrouter-credits':
+      return 'Reads your OpenRouter credit pool, or a key spending limit. Needs an OpenRouter API key (a management key for /credits).';
+    case 'deepseek-balance':
+      return 'Reads your DeepSeek USD balance. Needs a DeepSeek API key; a CNY-only balance is reported as unavailable.';
+    case 'moonshot-balance':
+      return 'Reads your Moonshot AI USD balance. Needs a Moonshot AI API key.';
+    case 'fireworks-balance':
+      return 'Reads your Fireworks credit balance through the reverse-engineered gRPC gateway (not a documented public API). Needs a Fireworks API key.';
+    case 'anthropic-cost':
+      return 'Reads daily USD spend from the Anthropic cost report. Needs an Anthropic Admin API key — a regular API key cannot read it.';
+    case 'openai-cost':
+      return 'Reads daily USD spend from the OpenAI costs report. Needs an OpenAI Admin API key — a regular API key cannot read it.';
     default:
       // Unreachable while every catalogue kind is read live, and written as a
       // neutral statement rather than an instruction so that a future source
@@ -175,7 +193,7 @@ function CredentialsSummary({
   // that is not makes the reader compare two lines to find the one that matters,
   // and the whole reason this summary exists is that the failure is otherwise
   // indistinguishable from the outside.
-  const missing = needed.filter(entry => !entry.isSet);
+  const missing = needed.filter(entry => !entry.isSet && credentials[entry.key] !== undefined);
   if (missing.length === 0) return null;
   return (
     <div className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs">
@@ -192,7 +210,7 @@ function CredentialsSummary({
         ))}
       </ul>
       <p className="mt-1 text-muted-foreground">
-        Paste them in the two key fields above this section. Those belong to BB’s settings form and
+        Paste them in the key fields above this section. Those belong to BB’s settings form and
         save there; “Save slots” below does not cover them.
       </p>
     </div>

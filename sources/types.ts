@@ -9,14 +9,27 @@ import type { DayTotal } from '../ledger.js';
  * common currency is *percent of the slot's own allowance* and dollars are
  * carried alongside when the provider actually publishes them.
  *
- * `usedPercent` is therefore the only required measurement. A source that
- * cannot produce it has failed, rather than produced a zero.
+ * `usedPercent` is still the common unit, but some providers publish only a
+ * dollar balance or a dollar cost report. Those sources return null rather
+ * than inventing a denominator; the collector derives a share only when the
+ * slot has a user-entered allowance. A source that cannot produce either a
+ * share or a dollar figure has failed, rather than produced a zero.
  */
 export type Measure = {
-  /** Percent of this slot's allowance already consumed in the current period. */
-  usedPercent: number;
-  /** Dollars, when the provider reports dollars. Null when it reports only a percent. */
+  /** Percent of this slot's allowance consumed, or null for a dollar-only reading. */
+  usedPercent: number | null;
+  /** Dollars, when the provider reports dollars. Null when it reports only a percent or balance. */
   spentUsd: number | null;
+  /**
+   * Provider-reported remaining dollars, when the provider publishes a balance
+   * or credit pool. Null/absent when the source only reports spend or a share.
+   */
+  remainingUsd?: number | null;
+  /**
+   * Provider-reported denominator in dollars, such as OpenRouter's
+   * `total_credits`. Distinct from the slot's configured allowance.
+   */
+  allowanceUsd?: number;
   /** Per-day dollars, when the provider can produce a series. */
   daily: DayTotal[];
   /**

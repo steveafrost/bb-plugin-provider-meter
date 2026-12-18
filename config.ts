@@ -34,6 +34,12 @@ export const CATALOG = [
   'opencode-go',
   'codex',
   'antigravity',
+  'openrouter',
+  'deepseek',
+  'moonshot',
+  'fireworks',
+  'anthropic',
+  'openai',
 ] as const;
 export type SubscriptionKind = (typeof CATALOG)[number];
 
@@ -49,7 +55,13 @@ export type Source =
   | 'vercel-gateway'
   | 'opencode-usage'
   | 'codex-usage'
-  | 'antigravity-usage';
+  | 'antigravity-usage'
+  | 'openrouter-credits'
+  | 'deepseek-balance'
+  | 'moonshot-balance'
+  | 'fireworks-balance'
+  | 'anthropic-cost'
+  | 'openai-cost';
 
 export type KindMeta = {
   label: string;
@@ -146,6 +158,51 @@ export const KIND_META: Record<SubscriptionKind, KindMeta> = {
     // is present. The weekly window is the one that runs out at renewal.
     renewalDay: 1,
     measures: 'The remaining share the Antigravity CLI reports per window, and each window’s own reset.',
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    source: 'openrouter-credits',
+    // The provider reports its own credit pool (`total_credits`), so there is
+    // no default allowance to invent. The collector carries the provider's
+    // denominator on the snapshot instead.
+    allowanceUsd: 0,
+    renewalDay: 1,
+    measures: 'The credit pool OpenRouter reports (total_usage of total_credits); no renewal period is published.',
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    source: 'deepseek-balance',
+    allowanceUsd: 0,
+    renewalDay: 1,
+    measures: 'The USD account balance DeepSeek reports; no period limit is published.',
+  },
+  moonshot: {
+    label: 'Moonshot AI',
+    source: 'moonshot-balance',
+    allowanceUsd: 0,
+    renewalDay: 1,
+    measures: 'The USD available balance Moonshot AI reports; no period limit is published.',
+  },
+  fireworks: {
+    label: 'Fireworks AI',
+    source: 'fireworks-balance',
+    allowanceUsd: 0,
+    renewalDay: 1,
+    measures: 'The USD credit balance read from Fireworks’ internal gRPC gateway; not a documented public API and no period limit.',
+  },
+  anthropic: {
+    label: 'Anthropic Claude API',
+    source: 'anthropic-cost',
+    allowanceUsd: 0,
+    renewalDay: 1,
+    measures: 'Daily USD spend from the Anthropic Admin API cost report; an entered allowance is needed for a percentage.',
+  },
+  openai: {
+    label: 'OpenAI API',
+    source: 'openai-cost',
+    allowanceUsd: 0,
+    renewalDay: 1,
+    measures: 'Daily USD spend from the OpenAI Admin API costs report; an entered allowance is needed for a percentage.',
   },
 };
 
