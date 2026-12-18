@@ -17,7 +17,8 @@ Provider Meter tracks up to five slots across Vercel Token Pass, OpenCode Go,
 ChatGPT / Codex, and Antigravity (Gemini). Configure the subscriptions you want
 in Provider Meter's settings.
 
-- Vercel Token Pass needs a Vercel AI Gateway key entered in the plugin.
+- Vercel Token Pass reads a Vercel AI Gateway key from the plugin, or finds
+  one on this machine in Otari's credential file or Pi's auth file.
 - OpenCode Go reads a key from the plugin or the existing OpenCode sign-in on
   this machine.
 - ChatGPT / Codex reads BB's signed-in Codex provider.

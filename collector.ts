@@ -371,6 +371,13 @@ export type CollectorKeys = {
    * candidates and never a replacement.
    */
   opencodeFallbacks?: string[];
+  /**
+   * Vercel AI Gateway keys found on the machine, tried only after `gateway` is
+   * rejected. Otari and Pi write their own credential files; a machine that
+   * already holds a key there should not need it pasted into settings again.
+   * These are candidates and never a replacement for the configured key.
+   */
+  gatewayFallbacks?: string[];
   codex: ProviderUsage | null;
   /** What BB knows about the Codex provider itself, for explaining a failure. */
   codexState?: ProviderState | null;
@@ -408,6 +415,10 @@ export function createCollector(options: {
     keys: {
       gateway: keys.gateway,
       opencode: keys.opencode,
+      // Discovered keys are part of the fingerprinted question: a key appearing
+      // or disappearing on disk must invalidate a cached verdict.
+      gatewayFallbacks: keys.gatewayFallbacks ?? [],
+      opencodeFallbacks: keys.opencodeFallbacks ?? [],
       codex: keys.codex?.status ?? null,
       // Status only, for the same reason as Codex: the report changes with every
       // run, and folding it in would defeat the cache and re-spawn the CLI.
@@ -468,6 +479,7 @@ export function createCollector(options: {
       ? await readVercelSpend(
         {
           key: keys.gateway,
+          fallbackKeys: keys.gatewayFallbacks ?? [],
           start: provisional.start,
           end: provisional.end,
           // Passed in rather than read from the source's own $80 constant: the

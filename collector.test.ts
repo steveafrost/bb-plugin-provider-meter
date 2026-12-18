@@ -993,6 +993,24 @@ describe('caching', () => {
       .toBeGreaterThan(before);
   });
 
+  it('drops the cache when a discovered gateway key appears', async () => {
+    const spy = router({});
+    const c = collector(spy);
+    await c.measure(readSlots(slotValues()), { ...keys, gateway: '' });
+    const before = (spy as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+    await c.measure(readSlots(slotValues()), { ...keys, gateway: '', gatewayFallbacks: ['vck_found'] });
+    expect((spy as unknown as { mock: { calls: unknown[] } }).mock.calls.length)
+      .toBeGreaterThan(before);
+  });
+
+  it('uses a discovered gateway key when the configured one is empty', async () => {
+    const snapshot = await collector(router({})).measure(
+      readSlots(slotValues()),
+      { ...keys, gateway: '', gatewayFallbacks: ['vck_found'] },
+    );
+    expect(snapshot.slots[0]!.status).toBe('ok');
+  });
+
   it('invalidate() forces the next call to refetch', async () => {
     const spy = router({});
     const c = collector(spy);

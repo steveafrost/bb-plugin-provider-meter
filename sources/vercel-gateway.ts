@@ -147,12 +147,38 @@ async function readReport(
 }
 
 export async function readVercelSpend(
-  args: { key: string; start: string; end: string; allowanceUsd: number },
+  args: { key: string; fallbackKeys?: string[]; start: string; end: string; allowanceUsd: number },
   request: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<SourceResult> {
-  if (!args.key.trim()) return { ok: false, reason: 'unauthenticated' };
-  const key = args.key.trim();
+  // Deduplicated and trimmed so a discovered key identical to the configured one
+  // is not requested twice, and ordered so the configured key always answers
+  // first. Discovered keys are fallbacks only: a machine that already holds a
+  // key should not need the same credential pasted into settings, but a bad key
+  // on disk must never replace a configured key that works.
+  const candidates = [...new Set(
+    [args.key, ...(args.fallbackKeys ?? [])].map(candidate => candidate.trim()),
+  )].filter(candidate => candidate.length > 0);
+  if (candidates.length === 0) return { ok: false, reason: 'unauthenticated' };
+
+  // The FIRST failure is the one reported. "Your key was rejected" tells the
+  // user what to fix; an "unavailable" from a discovered key they never entered
+  // would hide that behind a message they cannot act on.
+  let failure: SourceResult | null = null;
+  for (const key of candidates) {
+    const attempt = await attemptVercelSpend(key, args, request, signal);
+    if (attempt.ok) return attempt;
+    failure ??= attempt;
+  }
+  return failure ?? { ok: false, reason: 'unauthenticated' };
+}
+
+async function attemptVercelSpend(
+  key: string,
+  args: { start: string; end: string; allowanceUsd: number },
+  request: typeof fetch,
+  signal: AbortSignal | undefined,
+): Promise<SourceResult> {
   // The slot's own allowance is the denominator for both the percentage and the
   // fallback cap. A non-positive figure cannot reach here (`readSlot` falls back
   // to the kind's default), but dividing by it would produce Infinity rather

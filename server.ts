@@ -411,6 +411,131 @@ function openHostDatabase(path: string, options: { readonly: boolean }) {
 }
 
 /**
+ * Splits one shell-style value into words, mirroring Python's
+ * `shlex.split(value, comments=True)` for the syntax `ai-gateway.env` uses.
+ *
+ * Returns null on an unterminated quote so a malformed entry yields no key
+ * rather than a guessed prefix of one. A `#` outside quotes starts a comment,
+ * as it does in `shlex.split`.
+ */
+function shellWords(value: string): string[] | null {
+  const words: string[] = [];
+  let word = '';
+  let inWord = false;
+  let quote: '"' | "'" | null = null;
+  for (let index = 0; index < value.length; index++) {
+    const ch = value[index]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else word += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+      } else if (ch === '\\' && index + 1 < value.length) {
+        const next = value[index + 1]!;
+        if (next === '"' || next === '\\' || next === '$' || next === '`') {
+          word += next;
+          index++;
+        } else if (next === '\n') {
+          index++;
+        } else {
+          word += ch;
+        }
+      } else {
+        word += ch;
+      }
+      continue;
+    }
+    if (ch === '#') break;
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      inWord = true;
+      continue;
+    }
+    if (ch === '\\') {
+      if (index + 1 < value.length) {
+        word += value[++index]!;
+        inWord = true;
+      }
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (inWord) {
+        words.push(word);
+        word = '';
+        inWord = false;
+      }
+      continue;
+    }
+    word += ch;
+    inWord = true;
+  }
+  if (quote !== null) return null;
+  if (inWord) words.push(word);
+  return words;
+}
+
+/** The `VERCEL_TOKEN_PASS_API_KEY` entry from Otari's own credential file. */
+function readVercelGatewayEnvKey(home: string): string | null {
+  try {
+    const path = join(home, '.config', 'vercel', 'ai-gateway.env');
+    if (!existsSync(path)) return null;
+    for (const rawLine of readFileSync(path, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line.length === 0 || line.startsWith('#')) continue;
+      const equals = line.indexOf('=');
+      if (equals < 0) continue;
+      if (line.slice(0, equals).trim() !== 'VERCEL_TOKEN_PASS_API_KEY') continue;
+      const fields = shellWords(line.slice(equals + 1));
+      if (fields === null) return null;
+      const value = fields[0]?.trim() ?? '';
+      return value.length > 0 ? value : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** The `vercel-ai-gateway.key` entry from Pi's own auth file. */
+function readPiVercelGatewayKey(home: string): string | null {
+  try {
+    const path = join(home, '.pi', 'agent', 'auth.json');
+    if (!existsSync(path)) return null;
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown> | null;
+    const entry = parsed?.['vercel-ai-gateway'];
+    if (!entry || typeof entry !== 'object') return null;
+    const value = (entry as { key?: unknown }).key;
+    if (typeof value !== 'string' || value.trim().length === 0) return null;
+    return value.trim();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Vercel AI Gateway keys already on the machine, in preference order.
+ *
+ * Otari's credential file comes first because that is the file Otari itself
+ * reads as its upstream credential; Pi's auth file is the second source. These
+ * are offered as fallbacks only: the stored plugin secret still answers first,
+ * and a discovered key never replaces one that works.
+ *
+ * Never throws and never logs a value. A missing, unreadable or malformed file
+ * contributes no candidate rather than taking the slot down.
+ */
+export function readVercelGatewayKeys(home: string): string[] {
+  return [...new Set(
+    [readVercelGatewayEnvKey(home), readPiVercelGatewayKey(home)]
+      .filter((value): value is string => typeof value === 'string')
+      .map(value => value.trim())
+      .filter(value => value.length > 0),
+  )];
+}
+
+/**
  * Reads the key OpenCode stored for itself, for use as a *fallback* only.
  *
  * A machine already signed in to OpenCode should not need the same credential
@@ -515,7 +640,7 @@ export default function plugin(bb: BbPluginApi) {
       type: 'string',
       label: 'Vercel AI Gateway API key',
       secret: true,
-      description: 'The `vck_...` key bb already calls the AI Gateway with. Read only: the plugin asks for the credit balance and daily spend.',
+      description: 'Optional. The `vck_...` key bb already calls the AI Gateway with, read only for the credit balance and daily spend. When empty, the plugin finds a key in Otari\'s credential file or Pi\'s auth file on this machine.',
     },
     opencodeApiKey: {
       type: 'string',
@@ -644,7 +769,8 @@ export default function plugin(bb: BbPluginApi) {
         kind: 'credential',
         label: 'Vercel AI Gateway API key',
         isSet: credentials.gatewayApiKey.isSet,
-        detail: 'Paste the `vck_...` key in the key field above the slots.',
+        detail: 'Works with no key when Otari or Pi already holds a Vercel AI Gateway key on this '
+          + 'machine. Otherwise paste the `vck_...` key in the key field above the slots.',
       }],
       'opencode-go': [{
         kind: 'credential',
@@ -685,6 +811,8 @@ export default function plugin(bb: BbPluginApi) {
         // action, so the plugin must not cache a "not signed in" verdict from
         // before it happened.
         opencodeFallbacks: readOpencodeAuthKeys(homedir()),
+        // Same reason: the Vercel credential files can change without a reload.
+        gatewayFallbacks: readVercelGatewayKeys(homedir()),
         codex,
         // Asked only when the quota did not answer: a working provider needs no
         // explanation, and the setup call is a second round trip.
@@ -734,10 +862,14 @@ export default function plugin(bb: BbPluginApi) {
       const stored = await credentialsHandle.get() as Record<string, unknown>;
       const isSet = (name: string) =>
         typeof stored[name] === 'string' && (stored[name] as string).trim().length > 0;
+      // A stored secret is the first choice, but a key discovered on the machine
+      // means the row can read without one, so the settings page must not claim
+      // a key is still needed.
+      const hasGatewayKey = isSet('gatewayApiKey') || readVercelGatewayKeys(homedir()).length > 0;
       const credentials = {
         gatewayApiKey: {
           label: 'Vercel AI Gateway API key',
-          isSet: isSet('gatewayApiKey'),
+          isSet: hasGatewayKey,
         },
         opencodeApiKey: {
           label: 'OpenCode API key',
