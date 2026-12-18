@@ -634,6 +634,43 @@ describe('the pace strip', () => {
       .toBe(true);
   });
 
+  it('does not pop a hidden tracked slot back in as a live-only row', async () => {
+    // A tracked slot with no reading is hidden behind the reveal control. Its
+    // provider still shows up in the live attribution when a request runs, and
+    // drawing that as a live-only row made Vercel Token Pass reappear with a
+    // tok/s figure equal to OpenCode Go's (the two split the total by request
+    // count). Only providers with no slot at all belong in a live-only row.
+    const view = await strip({
+      getSnapshot: () => snapshot([
+        slot({
+          index: 0, label: 'Vercel Token Pass', status: 'unauthenticated',
+          usedPercent: null, spentUsd: null, remainingUsd: null, daily: [], hint: 'No API key',
+        }),
+        slot({
+          index: 1, kind: 'opencode-go', label: 'OpenCode Go', source: 'opencode-usage',
+          allowanceUsd: 0, usedPercent: 53, spentUsd: null, remainingUsd: null,
+        }),
+      ]),
+      getLiveRate: () => ({
+        tokensPerSecond: 128.4,
+        averageTokensPerSecond: 64.2,
+        providers: [
+          { providerId: 'opencode-go', tokensPerSecond: 64.2, averageTokensPerSecond: 32.1 },
+          { providerId: 'vercel-token-pass', tokensPerSecond: 64.2, averageTokensPerSecond: 32.1 },
+        ],
+        windowMs: 2_000,
+        sampledAt: '2026-12-17T00:00:00.000Z',
+      }),
+    });
+    await view.findByText('OpenCode Go');
+    expect(view.queryByText('Vercel Token Pass')).toBeNull();
+    expect(sidebar.querySelector('[data-live-provider="vercel-token-pass"]')).toBeNull();
+    const rows = Array.from(sidebar.querySelectorAll<HTMLElement>('[data-live-provider]'));
+    expect(rows.map(row => row.dataset.liveProvider)).toEqual(['opencode-go']);
+    expect(rows[0]!.querySelector('[data-live-live]')?.textContent).toBe('64 tok/s');
+    expect(view.getByRole('button', { name: 'Show 1 hidden subscription' })).toBeTruthy();
+  });
+
   it('shows 0 tok/s on an idle subscription without a Live label or dot', async () => {
     const view = await stripWith(snapshot([slot({ index: 0 })]));
     const name = await view.findByText('Vercel Token Pass');

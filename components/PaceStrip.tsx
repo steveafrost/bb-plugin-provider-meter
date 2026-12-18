@@ -672,12 +672,19 @@ function Strip({
     .map(slot => slot.label);
   const hiddenCount = spent.length + unreadLabel.length;
   const allSpent = readable.length > 0 && spent.length === readable.length;
-  const readableKinds = new Set(readable.map(slot => slot.kind));
+  // Every tracked slot owns its live row, readable or not. A tracked slot that
+  // is currently unreadable or spent is hidden at rest, so drawing its live
+  // rate as a live-only row would make it pop back into the widget whenever a
+  // request was in flight — a slot with no capacity must stay behind the reveal
+  // control. Only providers with no slot at all get their own live row.
+  const trackedKinds = new Set((snapshot?.slots ?? [])
+    .filter(slot => slot.status !== 'disabled')
+    .map(slot => slot.kind));
   const liveProviders: LiveRateProvider[] = live.failed || live.snapshot === null
     ? []
     : live.snapshot.providers ?? [];
   const unmatchedLive = liveProviders
-    .filter(provider => !readableKinds.has(provider.providerId))
+    .filter(provider => !trackedKinds.has(provider.providerId))
     .sort((a, b) => providerLabel(a.providerId).localeCompare(providerLabel(b.providerId)));
   const unattributed = !live.failed
     && live.snapshot !== null
