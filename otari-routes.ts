@@ -43,25 +43,25 @@ export function sharesFromInFlight(body: unknown): ProviderShare[] {
 }
 
 /**
- * Split the live aggregate across the providers actually serving requests.
+ * Show the live average on each provider that is actually serving requests.
  *
- * There is no per-thread provider id to join on, so the split follows the
- * in-flight request counts: one active provider takes the whole rate, and two
- * providers share it by how many requests each is running. The rate itself is
- * still measured from the streamed output, not invented here.
+ * The live rate is already the mean per-stream speed of the streaming threads,
+ * so a provider with requests in flight reports that mean rather than a slice
+ * of a sum. There is no per-thread provider id to join on, so a single total
+ * cannot be split between providers; each active provider gets the measured
+ * average. The rate itself is measured from streamed output, not invented here.
  */
 export function attributeToProviders(
   totals: LiveRateTotals,
   shares: readonly ProviderShare[],
 ): LiveRateProvider[] {
-  const totalCount = shares.reduce((sum, share) => sum + Math.max(0, share.count), 0);
-  if (totalCount <= 0) return [];
-  return shares.map(share => ({
-    providerId: share.providerId,
-    tokensPerSecond: totals.tokensPerSecond * (Math.max(0, share.count) / totalCount),
-    averageTokensPerSecond:
-      totals.averageTokensPerSecond * (Math.max(0, share.count) / totalCount),
-  }));
+  return shares
+    .filter(share => Math.max(0, share.count) > 0)
+    .map(share => ({
+      providerId: share.providerId,
+      tokensPerSecond: totals.tokensPerSecond,
+      averageTokensPerSecond: totals.averageTokensPerSecond,
+    }));
 }
 
 const DEFAULT_ENV_FILE = join(homedir(), 'Docker', 'infrastructure', 'otari', '.env');

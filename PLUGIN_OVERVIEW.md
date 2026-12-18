@@ -1,7 +1,9 @@
 ## What you get
 
 Provider Meter puts each tracked AI subscription's remaining allowance, credit
-balance, or API spend and live output speed in one compact sidebar meter.
+balance, or API spend and live output speed in one compact sidebar meter. When
+several threads stream at once, the live speed is the average per-stream rate of
+the threads currently producing output, not their summed rate.
 Enable the plugin and the meter sits in the sidebar footer; disable the plugin
 to remove it. Each provider gets one row: a ring or segmented bar shows what is
 left and its percentage, while live tokens per second shows whether it is
@@ -90,7 +92,10 @@ read. Adding a manual figure for them would not be a measurement.
 
 Token speed estimates generated model output from streaming text and reasoning
 chunks at four characters per token. The live figure covers the last two
-seconds; the average covers up to the last minute. Attribution reads the local
+seconds; the average covers up to the last minute. Each thread is measured on
+its own, and the overall figure is the arithmetic mean of the rates of threads
+currently producing output. Idle threads stay out of the mean. A provider group
+uses the same rule. Attribution reads the local
 Otari gateway's in-flight requests using its master key from the environment or
 Otari's own .env file. Otari is a separate local service; gauges still work
 without it. With no gateway connection, a running stream appears as Unattributed

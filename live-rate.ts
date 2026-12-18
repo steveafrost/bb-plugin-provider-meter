@@ -111,72 +111,143 @@ export function charsInDelta(value: unknown): number {
   return typeof value === 'string' ? Array.from(value).length : 0;
 }
 
-/** Sliding character count backing the trailing live and average rates. */
+/** Identifies the stream a delta belongs to. */
+export interface LiveRateOwner {
+  /** Stable id for one thread; rates are averaged per thread, never pooled. */
+  threadId: string;
+  /** The BB provider the thread runs on, used for grouped readings. */
+  providerId: string;
+}
+
+/** Narrows a reading to one thread or one provider; omitted means all threads. */
+export interface LiveRateFilter {
+  threadId?: string;
+  providerId?: string;
+}
+
+const DEFAULT_OWNER: LiveRateOwner = { threadId: 'thread', providerId: 'unknown' };
+
+/**
+ * Sliding character count backing the trailing live and average rates.
+ *
+ * Samples carry both an owner thread and its provider. A reading is the mean
+ * of the per-thread rates of threads that produced output in the trailing live
+ * window, not a sum of everyone's output: concurrent threads each stream at
+ * their own speed, and adding those speeds would report a combined rate that
+ * no single generation runs at. Idle threads stay out of the mean so waiting
+ * does not drag it down. Callers can narrow a reading with a thread or provider
+ * filter and still get the same per-thread mean for that group.
+ */
 export function createLiveRateWindow(
   windowMs = LIVE_RATE_WINDOW_MS,
   averageWindowMs = LIVE_AVG_WINDOW_MS,
 ) {
   const retentionMs = Math.max(windowMs, averageWindowMs);
-  let samples: { atMs: number; chars: number; providerId: string }[] = [];
-  // The earliest sample we observed bounds the first minute's average. Without
-  // it a freshly started plugin would divide a few seconds of output by a full
-  // minute and understate the average until the window filled. Each provider
-  // keeps its own start so a late arrival is not averaged over another's idle.
-  let observedSince: number | null = null;
-  const providerObservedSince = new Map<string, number>();
+  let samples: { atMs: number; chars: number; threadId: string; providerId: string }[] = [];
+  // The earliest sample observed per thread bounds that thread's first minute.
+  // Without it a freshly started stream would divide a few seconds of output
+  // by a full minute and understate its average until the window filled. Each
+  // thread keeps its own start so a late arrival is not averaged over another
+  // thread's idle time.
+  const threadObservedSince = new Map<string, number>();
+  const threadProvider = new Map<string, string>();
 
   const prune = (nowMs: number) => {
     const cutoff = nowMs - retentionMs;
-    if (samples.length > 0 && samples[0]!.atMs <= cutoff) {
+    if (samples.length === 0) return;
+    if (samples.some(sample => sample.atMs <= cutoff)) {
       samples = samples.filter(sample => sample.atMs > cutoff);
-      if (samples.length === 0) observedSince = null;
+    }
+    if (threadObservedSince.size === 0) return;
+    const liveThreads = new Set(samples.map(sample => sample.threadId));
+    for (const threadId of [...threadObservedSince.keys()]) {
+      if (liveThreads.has(threadId)) continue;
+      threadObservedSince.delete(threadId);
+      threadProvider.delete(threadId);
     }
   };
 
-  const rateOver = (nowMs: number, spanMs: number, providerId?: string): number => {
+  const streamingRates = (nowMs: number) => {
     prune(nowMs);
-    const cutoff = nowMs - spanMs;
-    let chars = 0;
+    const liveCutoff = nowMs - windowMs;
+    const liveChars = new Map<string, number>();
+    const averageChars = new Map<string, number>();
+    const observedMsByThread = new Map<string, number>();
+
     for (const sample of samples) {
-      if (providerId !== undefined && sample.providerId !== providerId) continue;
-      if (sample.atMs >= cutoff) chars += sample.chars;
+      const start = threadObservedSince.get(sample.threadId);
+      if (start === undefined) continue;
+      const observedMs = Math.min(averageWindowMs, Math.max(windowMs, nowMs - start));
+      observedMsByThread.set(sample.threadId, observedMs);
+      if (sample.atMs >= liveCutoff) {
+        liveChars.set(sample.threadId, (liveChars.get(sample.threadId) ?? 0) + sample.chars);
+      }
+      if (sample.atMs >= nowMs - observedMs) {
+        averageChars.set(sample.threadId, (averageChars.get(sample.threadId) ?? 0) + sample.chars);
+      }
     }
-    if (chars <= 0) return 0;
-    return (chars / CHARS_PER_TOKEN) / (spanMs / 1000);
+
+    const rates: {
+      threadId: string;
+      providerId: string;
+      tokensPerSecond: number;
+      averageTokensPerSecond: number;
+    }[] = [];
+    for (const [threadId, chars] of liveChars) {
+      if (chars <= 0) continue;
+      const observedMs = observedMsByThread.get(threadId) ?? windowMs;
+      const average = averageChars.get(threadId) ?? 0;
+      rates.push({
+        threadId,
+        providerId: threadProvider.get(threadId) ?? 'unknown',
+        tokensPerSecond: (chars / CHARS_PER_TOKEN) / (windowMs / 1000),
+        // Never divide by less than the live window: a single chunk should not
+        // make the average spike above the rate the same chunk produced.
+        averageTokensPerSecond: (average / CHARS_PER_TOKEN) / (observedMs / 1000),
+      });
+    }
+    return rates;
+  };
+
+  const meanRate = (
+    nowMs: number,
+    filter: LiveRateFilter | undefined,
+    field: 'tokensPerSecond' | 'averageTokensPerSecond',
+  ): number => {
+    const rates = streamingRates(nowMs).filter(rate => {
+      if (filter?.threadId !== undefined && rate.threadId !== filter.threadId) return false;
+      if (filter?.providerId !== undefined && rate.providerId !== filter.providerId) return false;
+      return true;
+    });
+    if (rates.length === 0) return 0;
+    return rates.reduce((total, rate) => total + rate[field], 0) / rates.length;
   };
 
   return {
-    record(atMs: number, chars: number, nowMs = Date.now(), providerId = 'unknown'): void {
+    record(
+      atMs: number,
+      chars: number,
+      nowMs = Date.now(),
+      owner: LiveRateOwner = DEFAULT_OWNER,
+    ): void {
       if (!Number.isFinite(atMs) || !Number.isFinite(chars) || chars <= 0) return;
       // Clamp a slightly future event timestamp so it cannot outlive its window.
       const at = Math.min(atMs, nowMs);
       if (at <= nowMs - retentionMs) return;
       prune(nowMs);
 
-      const hadProvider = samples.some(sample => sample.providerId === providerId);
-      const providerStart = hadProvider ? providerObservedSince.get(providerId) : undefined;
-      providerObservedSince.set(
-        providerId,
-        providerStart === undefined ? at : Math.min(providerStart, at),
-      );
-      if (samples.length === 0 || observedSince === null) observedSince = at;
-      else observedSince = Math.min(observedSince, at);
-
-      samples.push({ atMs: at, chars, providerId });
-      samples.sort((a, b) => a.atMs - b.atMs);
+      const threadId = owner.threadId || DEFAULT_OWNER.threadId;
+      const providerId = owner.providerId || DEFAULT_OWNER.providerId;
+      const start = threadObservedSince.get(threadId);
+      threadObservedSince.set(threadId, start === undefined ? at : Math.min(start, at));
+      threadProvider.set(threadId, providerId);
+      samples.push({ atMs: at, chars, threadId, providerId });
     },
-    tokensPerSecond(nowMs = Date.now(), providerId?: string): number {
-      return rateOver(nowMs, windowMs, providerId);
+    tokensPerSecond(nowMs = Date.now(), filter?: LiveRateFilter): number {
+      return meanRate(nowMs, filter, 'tokensPerSecond');
     },
-    averageTokensPerSecond(nowMs = Date.now(), providerId?: string): number {
-      const start = providerId === undefined
-        ? observedSince
-        : providerObservedSince.get(providerId) ?? null;
-      if (start === null) return 0;
-      // Never divide by less than the live window: a single chunk should not
-      // make the average spike above the rate the same chunk produced.
-      const observedMs = Math.min(averageWindowMs, Math.max(windowMs, nowMs - start));
-      return rateOver(nowMs, observedMs, providerId);
+    averageTokensPerSecond(nowMs = Date.now(), filter?: LiveRateFilter): number {
+      return meanRate(nowMs, filter, 'averageTokensPerSecond');
     },
   };
 }
@@ -207,8 +278,8 @@ export function createLiveRateTracker(
       .sort((a, b) => a.localeCompare(b))
       .map(providerId => ({
         providerId,
-        tokensPerSecond: window.tokensPerSecond(nowMs, providerId),
-        averageTokensPerSecond: window.averageTokensPerSecond(nowMs, providerId),
+        tokensPerSecond: window.tokensPerSecond(nowMs, { providerId }),
+        averageTokensPerSecond: window.averageTokensPerSecond(nowMs, { providerId }),
       })),
     windowMs,
     sampledAt: new Date(nowMs).toISOString(),
@@ -237,7 +308,7 @@ export function createLiveRateTracker(
           for (const row of recent) {
             if (row.seq > newest) newest = row.seq;
             if (row.createdAt > nowMs - retentionMs) {
-              window.record(row.createdAt, row.chars, nowMs, providerId);
+              window.record(row.createdAt, row.chars, nowMs, { threadId: thread.id, providerId });
             }
           }
           cursors.set(thread.id, newest);
@@ -262,7 +333,7 @@ export function createLiveRateTracker(
               advanced = true;
             }
             if (row.createdAt > nowMs - retentionMs) {
-              window.record(row.createdAt, row.chars, nowMs, providerId);
+              window.record(row.createdAt, row.chars, nowMs, { threadId: thread.id, providerId });
             }
           }
           if (!advanced || rows.length < EVENT_PAGE_LIMIT) break;

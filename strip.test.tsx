@@ -611,8 +611,8 @@ describe('the pace strip', () => {
     const view = await strip({
       getSnapshot: () => snapshot([slot({ index: 0 })]),
       getLiveRate: () => ({
-        tokensPerSecond: 194.4,
-        averageTokensPerSecond: 122.4,
+        tokensPerSecond: 64.8,
+        averageTokensPerSecond: 40.8,
         providers: [
           { providerId: 'vercel-token-pass', tokensPerSecond: 24, averageTokensPerSecond: 12.4 },
           { providerId: 'opencode-go', tokensPerSecond: 50.4, averageTokensPerSecond: 41.2 },
@@ -638,8 +638,9 @@ describe('the pace strip', () => {
     // A tracked slot with no reading is hidden behind the reveal control. Its
     // provider still shows up in the live attribution when a request runs, and
     // drawing that as a live-only row made Vercel Token Pass reappear with a
-    // tok/s figure equal to OpenCode Go's (the two split the total by request
-    // count). Only providers with no slot at all belong in a live-only row.
+    // tok/s figure equal to OpenCode Go's (both providers get the same
+    // per-stream average). Only providers with no slot at all belong in a
+    // live-only row.
     const view = await strip({
       getSnapshot: () => snapshot([
         slot({
@@ -652,8 +653,8 @@ describe('the pace strip', () => {
         }),
       ]),
       getLiveRate: () => ({
-        tokensPerSecond: 128.4,
-        averageTokensPerSecond: 64.2,
+        tokensPerSecond: 64.2,
+        averageTokensPerSecond: 32.1,
         providers: [
           { providerId: 'opencode-go', tokensPerSecond: 64.2, averageTokensPerSecond: 32.1 },
           { providerId: 'vercel-token-pass', tokensPerSecond: 64.2, averageTokensPerSecond: 32.1 },

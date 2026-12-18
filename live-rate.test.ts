@@ -26,16 +26,49 @@ describe('live tokens per second', () => {
     expect(providerLabel('')).toBe('Unknown');
   });
 
-  it('keeps each provider rate separate while the total stays their sum', () => {
+  it('averages streaming threads instead of adding their rates', () => {
     const window = createLiveRateWindow(2_000, 60_000);
-    window.record(10_000, 40, 10_000, 'pi');
-    window.record(10_000, 80, 10_000, 'codex');
+    window.record(10_000, 40, 10_000, { threadId: 'a', providerId: 'pi' });
+    window.record(10_000, 80, 10_000, { threadId: 'b', providerId: 'codex' });
 
-    expect(window.tokensPerSecond(10_000, 'pi')).toBeCloseTo(5);
-    expect(window.tokensPerSecond(10_000, 'codex')).toBeCloseTo(10);
-    expect(window.tokensPerSecond(10_000)).toBeCloseTo(15);
-    expect(window.averageTokensPerSecond(10_000, 'pi')).toBeCloseTo(5);
-    expect(window.averageTokensPerSecond(10_000, 'codex')).toBeCloseTo(10);
+    expect(window.tokensPerSecond(10_000, { providerId: 'pi' })).toBeCloseTo(5);
+    expect(window.tokensPerSecond(10_000, { providerId: 'codex' })).toBeCloseTo(10);
+    expect(window.tokensPerSecond(10_000)).toBeCloseTo(7.5);
+    expect(window.averageTokensPerSecond(10_000, { providerId: 'pi' })).toBeCloseTo(5);
+    expect(window.averageTokensPerSecond(10_000, { providerId: 'codex' })).toBeCloseTo(10);
+    expect(window.averageTokensPerSecond(10_000)).toBeCloseTo(7.5);
+  });
+
+  it('reports the mean rate for four concurrent streaming threads', () => {
+    const window = createLiveRateWindow(2_000);
+    for (const threadId of ['a', 'b', 'c', 'd']) {
+      // 268 chars / 4 / 2 seconds = 33.5 tok/s each.
+      window.record(10_000, 268, 10_000, { threadId, providerId: 'opencode-go' });
+    }
+    expect(window.tokensPerSecond(10_000)).toBeCloseTo(33.5);
+    expect(window.tokensPerSecond(10_000, { providerId: 'opencode-go' })).toBeCloseTo(33.5);
+    expect(window.tokensPerSecond(10_000, { threadId: 'c' })).toBeCloseTo(33.5);
+  });
+
+  it('excludes an idle thread from the mean while another streams', () => {
+    const window = createLiveRateWindow(2_000);
+    window.record(10_000, 40, 10_000, { threadId: 'a', providerId: 'pi' });
+    // Outside the live window, so this thread is not producing output now.
+    window.record(1_000, 400, 10_000, { threadId: 'b', providerId: 'codex' });
+
+    expect(window.tokensPerSecond(10_000)).toBeCloseTo(5);
+    expect(window.averageTokensPerSecond(10_000)).toBeCloseTo(5);
+    expect(window.tokensPerSecond(10_000, { providerId: 'codex' })).toBe(0);
+    expect(window.tokensPerSecond(10_000, { providerId: 'pi' })).toBeCloseTo(5);
+  });
+
+  it('returns zero when no thread produced output in the live window', () => {
+    const window = createLiveRateWindow(2_000);
+    expect(window.tokensPerSecond(10_000)).toBe(0);
+    expect(window.averageTokensPerSecond(10_000)).toBe(0);
+    window.record(1_000, 400, 10_000, { threadId: 'a', providerId: 'pi' });
+    expect(window.tokensPerSecond(10_000)).toBe(0);
+    expect(window.averageTokensPerSecond(10_000)).toBe(0);
   });
 
   it('turns characters over the trailing window into tokens per second', () => {
@@ -57,9 +90,25 @@ describe('live tokens per second', () => {
     // much time has actually been observed, capped at one minute.
     expect(window.tokensPerSecond(10_000)).toBeCloseTo(10);
     expect(window.averageTokensPerSecond(10_000)).toBeCloseTo(10);
+    // With no sample in the live window the thread is idle and both read 0.
     expect(window.tokensPerSecond(30_000)).toBe(0);
-    expect(window.averageTokensPerSecond(30_000)).toBeCloseTo(1);
+    expect(window.averageTokensPerSecond(30_000)).toBe(0);
     expect(window.averageTokensPerSecond(70_000)).toBe(0);
+  });
+
+  it('measures each thread average over its own observed span', () => {
+    const window = createLiveRateWindow(2_000, 20_000);
+    // Thread a started 10s ago, while thread b joined one second ago.
+    window.record(1_000, 400, 11_000, { threadId: 'a', providerId: 'pi' });
+    window.record(10_000, 40, 11_000, { threadId: 'a', providerId: 'pi' });
+    window.record(10_000, 40, 11_000, { threadId: 'b', providerId: 'codex' });
+
+    expect(window.tokensPerSecond(11_000)).toBeCloseTo(5);
+    expect(window.averageTokensPerSecond(11_000, { threadId: 'a' })).toBeCloseTo(11);
+    expect(window.averageTokensPerSecond(11_000, { threadId: 'b' })).toBeCloseTo(5);
+    // Overall average is the mean of those per-thread averages, not a pooled
+    // character count over a shared span.
+    expect(window.averageTokensPerSecond(11_000)).toBeCloseTo(8);
   });
 
   it('baselines an active thread without counting its full history', async () => {
@@ -128,10 +177,51 @@ describe('live tokens per second', () => {
     }, { now: () => 10_000 });
 
     const snapshot = await tracker.refresh();
-    expect(snapshot.tokensPerSecond).toBeCloseTo(15);
+    expect(snapshot.tokensPerSecond).toBeCloseTo(7.5);
+    expect(snapshot.averageTokensPerSecond).toBeCloseTo(7.5);
     expect(snapshot.providers).toEqual([
       { providerId: 'codex', tokensPerSecond: 10, averageTokensPerSecond: 10 },
       { providerId: 'pi', tokensPerSecond: 5, averageTokensPerSecond: 5 },
+    ]);
+  });
+
+  it('leaves idle active threads out of the snapshot mean and provider rate', async () => {
+    const rowsByThread: Record<string, LiveDeltaRow[]> = {
+      'thread-a': [{ seq: 1, createdAt: 10_000, chars: 40 }],
+      'thread-b': [{ seq: 1, createdAt: 1_000, chars: 400 }],
+    };
+    const tracker = createLiveRateTracker({
+      listActiveThreads: async () => [
+        { id: 'thread-a', providerId: 'pi' },
+        { id: 'thread-b', providerId: 'codex' },
+      ],
+      listEvents: async ({ threadId, order, afterSeq, limit }) => {
+        const rows = rowsByThread[threadId] ?? [];
+        if (order === 'desc') return [...rows].reverse().slice(0, limit);
+        return rows.filter(row => afterSeq === undefined || row.seq > afterSeq).slice(0, limit);
+      },
+    }, { now: () => 10_000 });
+
+    const snapshot = await tracker.refresh();
+    expect(snapshot.tokensPerSecond).toBeCloseTo(5);
+    expect(snapshot.averageTokensPerSecond).toBeCloseTo(5);
+    expect(snapshot.providers).toEqual([
+      { providerId: 'codex', tokensPerSecond: 0, averageTokensPerSecond: 0 },
+      { providerId: 'pi', tokensPerSecond: 5, averageTokensPerSecond: 5 },
+    ]);
+  });
+
+  it('returns zero when active threads produce no output in the window', async () => {
+    const tracker = createLiveRateTracker({
+      listActiveThreads: async () => [{ id: 'thread-a', providerId: 'pi' }],
+      listEvents: async () => [],
+    }, { now: () => 10_000 });
+
+    const snapshot = await tracker.refresh();
+    expect(snapshot.tokensPerSecond).toBe(0);
+    expect(snapshot.averageTokensPerSecond).toBe(0);
+    expect(snapshot.providers).toEqual([
+      { providerId: 'pi', tokensPerSecond: 0, averageTokensPerSecond: 0 },
     ]);
   });
 });

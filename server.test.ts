@@ -138,8 +138,8 @@ describe('snapshot schema', () => {
 
   it('carries the live token rate tuple without dropping its window', () => {
     const live = {
-      tokensPerSecond: 42.5,
-      averageTokensPerSecond: 31.8,
+      tokensPerSecond: 21.25,
+      averageTokensPerSecond: 15.9,
       providers: [
         { providerId: 'opencode-go', tokensPerSecond: 20, averageTokensPerSecond: 15.5 },
         { providerId: 'vercel-token-pass', tokensPerSecond: 22.5, averageTokensPerSecond: 16.3 },

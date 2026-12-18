@@ -26,7 +26,7 @@ describe('subscription provider attribution', () => {
     expect(sharesFromInFlight(null)).toEqual([]);
   });
 
-  it('splits the measured rate across active providers by request count', () => {
+  it('gives each provider with in-flight requests the average per-stream rate', () => {
     expect(attributeToProviders(
       { tokensPerSecond: 90, averageTokensPerSecond: 60 },
       [
@@ -34,9 +34,13 @@ describe('subscription provider attribution', () => {
         { providerId: 'codex', count: 1 },
       ],
     )).toEqual([
-      { providerId: 'opencode-go', tokensPerSecond: 60, averageTokensPerSecond: 40 },
-      { providerId: 'codex', tokensPerSecond: 30, averageTokensPerSecond: 20 },
+      { providerId: 'opencode-go', tokensPerSecond: 90, averageTokensPerSecond: 60 },
+      { providerId: 'codex', tokensPerSecond: 90, averageTokensPerSecond: 60 },
     ]);
+    expect(attributeToProviders(
+      { tokensPerSecond: 90, averageTokensPerSecond: 60 },
+      [{ providerId: 'opencode-go', count: 0 }],
+    )).toEqual([]);
     expect(attributeToProviders(
       { tokensPerSecond: 90, averageTokensPerSecond: 60 },
       [],
